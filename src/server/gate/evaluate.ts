@@ -61,18 +61,6 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The value with its unit, e.g. "365 days", "1 merged pull request". */
-export function formatGateValue(key: GateCheckKey, value: number): string {
-  switch (key) {
-    case "accountAge":
-      return plural(value, "day", "days");
-    case "mergedPrs":
-      return plural(value, "merged pull request", "merged pull requests");
-    case "contributions":
-      return plural(value, "contribution", "contributions");
-  }
-}
-
 /** "8 more merged pull requests", or "Met" when the check passes. */
 export function gapText(check: Pick<GateCheck, "key" | "gap">): string {
   if (check.gap === 0) return "Met";
