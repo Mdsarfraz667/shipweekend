@@ -1,0 +1,100 @@
+import NextAuth, { type DefaultSession, type NextAuthConfig } from "next-auth";
+import type { Adapter } from "next-auth/adapters";
+import type { Provider } from "next-auth/providers";
+import Credentials from "next-auth/providers/credentials";
+import GitHub from "next-auth/providers/github";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import { isTestLoginEnabled } from "@/config/env";
+import { db } from "@/server/db";
+import { testLoginSchema, upsertTestUser } from "@/server/auth/test-login";
+
+declare module "next-auth" {
+  interface Session {
+    user: { id: string; username: string | null } & DefaultSession["user"];
+  }
+  interface User {
+    username?: string | null;
+    githubId?: string | null;
+  }
+}
+
+export const TEST_LOGIN_PROVIDER_ID = "test-login";
+
+function githubProvider(): Provider {
+  return GitHub({
+    // Exactly these scopes (docs/PLAN.md §5). The token lands in Account.access_token.
+    authorization: { params: { scope: "read:user user:email" } },
+    profile(profile) {
+      return {
+        id: String(profile.id),
+        name: profile.name ?? profile.login,
+        email: profile.email,
+        image: profile.avatar_url,
+        username: profile.login,
+        githubId: String(profile.id),
+      };
+    },
+  });
+}
+
+/** Username-only sign-in for development and Playwright. Never exists in production (D-006). */
+function testLoginProvider(): Provider {
+  return Credentials({
+    id: TEST_LOGIN_PROVIDER_ID,
+    name: "Test sign-in",
+    credentials: { username: {}, gate: {} },
+    async authorize(credentials) {
+      if (!isTestLoginEnabled()) return null;
+      const parsed = testLoginSchema.safeParse(credentials);
+      if (!parsed.success) return null;
+      return upsertTestUser(parsed.data, new Date());
+    },
+  });
+}
+
+const providers: Provider[] = isTestLoginEnabled()
+  ? [githubProvider(), testLoginProvider()]
+  : [githubProvider()];
+
+const config: NextAuthConfig = {
+  // The generated client lives in src/generated/prisma, not @prisma/client, so the
+  // adapter's parameter type does not match nominally; the runtime API is identical.
+  adapter: PrismaAdapter(db as unknown as Parameters<typeof PrismaAdapter>[0]) as Adapter,
+  session: { strategy: "jwt" },
+  providers,
+  pages: { signIn: "/signin" },
+  callbacks: {
+    jwt({ token, user }) {
+      if (user) {
+        token.sub = user.id;
+        token.username = user.username ?? null;
+      }
+      return token;
+    },
+    session({ session, token }) {
+      const username = typeof token.username === "string" ? token.username : null;
+      return { ...session, user: { ...session.user, id: token.sub ?? "", username } };
+    },
+  },
+  events: {
+    // Keep the GitHub login and avatar current on every GitHub sign-in.
+    async signIn({ user, account, profile }) {
+      if (account?.provider !== "github" || !user.id || !profile) return;
+      const login = typeof profile.login === "string" ? profile.login : null;
+      try {
+        await db.user.update({
+          where: { id: user.id },
+          data: {
+            ...(login ? { username: login } : {}),
+            githubId: account.providerAccountId,
+            ...(typeof profile.avatar_url === "string" ? { image: profile.avatar_url } : {}),
+          },
+        });
+      } catch (error) {
+        console.error("[auth] could not refresh GitHub profile for user", user.id, error);
+      }
+    },
+  },
+};
+
+export const { handlers, auth, signIn, signOut } = NextAuth(config);
