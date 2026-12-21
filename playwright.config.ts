@@ -1,0 +1,66 @@
+import "dotenv/config";
+import { defineConfig, devices } from "@playwright/test";
+import { e2eDatabaseUrl, e2ePort, requireTestDatabaseUrl } from "./tests/setup/isolation";
+
+// Chromium is installed inside node_modules (PLAYWRIGHT_BROWSERS_PATH=0).
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
+
+const port = e2ePort(process.cwd());
+const baseURL = `http://localhost:${port}`;
+const databaseUrl = e2eDatabaseUrl(requireTestDatabaseUrl(), process.cwd());
+
+// Read by tests/e2e/global-setup.ts (runs in this process).
+process.env.E2E_DATABASE_URL = databaseUrl;
+
+export default defineConfig({
+  testDir: "./tests/e2e",
+  globalSetup: "./tests/e2e/global-setup.ts",
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  workers: process.env.CI ? 2 : undefined,
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  use: {
+    baseURL,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  projects: [
+    { name: "warmup", testMatch: /warmup\.setup\.ts/ },
+    {
+      name: "desktop",
+      dependencies: ["warmup"],
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+    },
+    {
+      name: "phone",
+      dependencies: ["warmup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+  ],
+  webServer: {
+    // Dev server on purpose: test sign-in is disabled in production builds (D-006).
+    command: `pnpm exec next dev -p ${port}`,
+    url: baseURL,
+    timeout: 180_000,
+    reuseExistingServer: false,
+    stdout: "ignore",
+    stderr: "pipe",
+    env: {
+      DATABASE_URL: databaseUrl,
+      ENABLE_TEST_LOGIN: "true",
+      GITHUB_API_MODE: "mock",
+      AUTH_URL: baseURL,
+      AUTH_TRUST_HOST: "true",
+      AUTH_SECRET: process.env.AUTH_SECRET ?? "e2e-only-placeholder-secret-not-for-production",
+    },
+  },
+});
