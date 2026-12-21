@@ -1,5 +1,20 @@
 # ShipWeekend — Progress
 
+> **Secrets check, 2026-12-22 ~03:10 — action for the owner: regenerate the GitHub OAuth client secret.**
+> - Git history: **no real secret was ever committed.** Every branch and every commit was
+>   searched for the exact client ID, client secret and AUTH_SECRET from `.env`, and for
+>   GitHub token/client-id patterns: zero matches. `.env` is not tracked.
+> - `.env.example` on disk **still contained the real client ID and client secret** when
+>   checked (an uncommitted edit; the placeholder replacement had not reached the file).
+>   The orchestrator restored the committed placeholder version. It now holds
+>   placeholders only.
+> - While checking, the orchestrator printed `.env.example` expecting placeholders, so the
+>   real client ID and secret were shown in this Claude Code session's output and are in
+>   its local transcript file under `~/.claude/projects/`. They were not sent anywhere
+>   else, logged by the app, or committed. Because they were displayed, treat the client
+>   secret as exposed and regenerate it in GitHub (OAuth app -> "Generate a new client
+>   secret"), then update `.env`.
+
 Resume rule: on "continue", read docs/PLAN.md, this file, docs/DECISIONS.md, docs/BLOCKED.md
 and `git log`, then pick up at "In progress" / "Next". Do not redo merged work.
 
