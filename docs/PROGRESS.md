@@ -39,7 +39,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 7 | Team page | in progress | feat/07-team | — |
 | 8 | Demo submission | in progress | feat/08-demos | — |
 | 9 | Gallery + shipped projects on profiles | in progress | feat/08-demos | — |
-| 10 | Participation + reliability score | in progress (service, formula, components; page wiring in the integration step) | feat/10-participation | — |
+| 10 | Participation + reliability score | **merged** (service, formula, components, 40 tests); mounting on team page and profile is in the integration step — components not yet rendered in a browser | feat/10-participation | 9f1bd10 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | not started | — | — |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -120,6 +120,13 @@ tests fail from load). All subagents run on Opus (D-008).
   Test sign-in is registered only when ENABLE_TEST_LOGIN=true and NODE_ENV != production.
   Not verified: real GitHub OAuth (B-001); the CI workflow has never run on GitHub.
   Wave A started in .worktrees/{profile,gate,ideas}.
+
+- 2026-12-22 03:15 — Feature 10 merged (9f1bd10). Orchestrator read the service, action
+  and pure formula; confirmer always comes from the session; membership read from the
+  database; duplicate race mapped to CONFLICT. Re-ran on branch and on main: lint 0,
+  type-check 0, vitest 139/139, build 0, Playwright 16 passed / 1 skipped.
+  Playwright took 2.2 min instead of 12 s because six other subagents were running
+  tests at the same time — slow, but no failures from load so far.
 
 ## Verification output
 
