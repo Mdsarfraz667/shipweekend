@@ -41,3 +41,11 @@ Rejected: a flag that also works in production builds (could be switched on by m
 Tests in a worktree use a database name and dev-server port derived from the worktree
 name, so parallel subagents cannot wipe each other's data.
 Rejected: one shared test database (parallel runs would corrupt each other).
+
+## D-008 Subagents run on Opus; the orchestrator plans, reviews and verifies
+Owner instruction: every subagent is started with its model set to Opus explicitly
+(the Agent tool's `opus` setting — the tool offers no version picker, so this is the
+newest Opus it resolves to, expected to be Opus 5.5; the exact version is not visible to
+the orchestrator). The first foundation subagent was started before this instruction on
+the orchestrator's model; it was stopped after a few minutes with no files written and
+restarted on Opus.
