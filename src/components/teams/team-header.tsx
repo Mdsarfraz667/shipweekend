@@ -1,0 +1,46 @@
+import Link from "next/link";
+import { Badge } from "@/components/ui";
+import { toIsoDate } from "@/lib/dates";
+import type { TeamPage } from "@/server/queries/teams";
+import { STATUS_LABEL, STATUS_TONE, formatTimestamp, formatWeekendDate } from "./format";
+
+type TeamHeaderProps = { idea: TeamPage["idea"]; team: TeamPage["team"] };
+
+export function TeamHeader({ idea, team }: TeamHeaderProps) {
+  return (
+    <header className="space-y-3">
+      <p className="font-mono text-sm font-semibold uppercase tracking-widest text-accent-ink">Team page</p>
+      <h1 className="break-words text-2xl sm:text-3xl">
+        <Link href={`/ideas/${idea.id}`} className="text-ink underline-offset-4 hover:underline">
+          {idea.title}
+        </Link>
+      </h1>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-muted">
+        <Badge tone={STATUS_TONE[team.status]}>
+          <span className="sr-only">Status: </span>
+          {STATUS_LABEL[team.status]}
+        </Badge>
+        <span>
+          Weekend of{" "}
+          <time dateTime={toIsoDate(idea.weekendDate)} className="font-mono text-ink">
+            {formatWeekendDate(idea.weekendDate)}
+          </time>
+        </span>
+        {team.startedAt ? (
+          <span>
+            Started <time dateTime={team.startedAt.toISOString()}>{formatTimestamp(team.startedAt)}</time>
+          </span>
+        ) : null}
+      </div>
+      {idea.stack.length > 0 ? (
+        <ul aria-label="Stack" className="flex flex-wrap gap-2">
+          {idea.stack.map((item) => (
+            <li key={item}>
+              <Badge>{item}</Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </header>
+  );
+}
