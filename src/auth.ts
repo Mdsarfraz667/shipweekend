@@ -4,6 +4,9 @@ import type { Provider } from "next-auth/providers";
 import Credentials from "next-auth/providers/credentials";
 import GitHub from "next-auth/providers/github";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import { after } from "next/server";
+import { getDeps } from "@/server/deps";
+import { checkGateAfterSignIn } from "@/server/gate/after-sign-in";
 import { isTestLoginEnabled } from "@/config/env";
 import { db } from "@/server/db";
 import { testLoginSchema, upsertTestUser } from "@/server/auth/test-login";
@@ -56,6 +59,20 @@ const providers: Provider[] = isTestLoginEnabled()
   ? [githubProvider(), testLoginProvider()]
   : [githubProvider()];
 
+/**
+ * Runs the GitHub experience gate check after the sign-in response is sent, so a
+ * slow or failing GitHub never blocks or breaks sign-in (errors are stored as ERROR).
+ */
+function scheduleGateCheck(userId: string): void {
+  const task = () => checkGateAfterSignIn(userId, getDeps());
+  try {
+    after(task);
+  } catch {
+    // Outside a request scope `after` is unavailable: run it detached instead.
+    void task();
+  }
+}
+
 const config: NextAuthConfig = {
   // The generated client lives in src/generated/prisma, not @prisma/client, so the
   // adapter's parameter type does not match nominally; the runtime API is identical.
@@ -93,6 +110,7 @@ const config: NextAuthConfig = {
       } catch (error) {
         console.error("[auth] could not refresh GitHub profile for user", user.id, error);
       }
+      scheduleGateCheck(user.id);
     },
   },
 };
