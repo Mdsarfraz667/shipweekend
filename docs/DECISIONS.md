@@ -49,3 +49,12 @@ newest Opus it resolves to, expected to be Opus 5.5; the exact version is not vi
 the orchestrator). The first foundation subagent was started before this instruction on
 the orchestrator's model; it was stopped after a few minutes with no files written and
 restarted on Opus.
+
+## D-009 Up to 10 parallel subagents; features built against shared contracts
+Owner raised the parallel limit from 3 to 10. Features 2-10 are built at the same time,
+each in its own worktree with a fixed list of files it may touch. Features that need a
+page owned by another branch (join form on the idea page, demo and participation on the
+team page, gate panel on settings, shipped projects and reliability on the profile) ship
+as self-contained server components and are mounted in one integration step afterwards.
+Rejected: waiting for each page to merge before starting the next feature (slower), or
+letting two branches edit the same page (merge conflicts).
