@@ -1,0 +1,72 @@
+import Link from "next/link";
+import { ButtonLink, Button } from "@/components/ui";
+import { getCurrentUser } from "@/server/auth/session";
+import { signOutAction } from "@/server/auth/actions";
+import { Avatar } from "./avatar";
+
+const NAV = [
+  { href: "/ideas", label: "Ideas" },
+  { href: "/demos", label: "Demos" },
+] as const;
+
+export async function SiteHeader() {
+  const user = await getCurrentUser();
+  const displayName = user?.username ?? user?.name ?? "You";
+
+  return (
+    <header className="border-b border-line bg-canvas/95">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
+        <Link href="/" className="group flex items-center gap-2 text-ink no-underline">
+          <span
+            aria-hidden="true"
+            className="grid h-8 w-8 place-items-center rounded-md bg-accent font-mono text-sm font-bold text-on-accent transition-transform group-hover:-rotate-6"
+          >
+            SW
+          </span>
+          <span className="text-lg font-extrabold tracking-tight">
+            Ship<span className="text-accent">Weekend</span>
+          </span>
+        </Link>
+
+        <nav aria-label="Main" className="order-3 w-full sm:order-none sm:w-auto">
+          <ul className="flex gap-1">
+            {NAV.map((item) => (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  className="inline-flex min-h-11 items-center rounded-md px-3 font-semibold text-ink no-underline hover:bg-sunken"
+                >
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <div className="ml-auto flex items-center gap-3">
+          {user ? (
+            <>
+              <Link
+                href="/settings/profile"
+                className="flex min-h-11 items-center gap-2 rounded-md px-1 font-semibold text-ink no-underline hover:bg-sunken"
+                data-testid="current-user"
+              >
+                <Avatar name={displayName} image={user.image} />
+                <span className="max-w-[10rem] truncate">{displayName}</span>
+              </Link>
+              <form action={signOutAction}>
+                <Button type="submit" variant="secondary" size="sm">
+                  Sign out
+                </Button>
+              </form>
+            </>
+          ) : (
+            <ButtonLink href="/signin" size="sm">
+              Sign in
+            </ButtonLink>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
