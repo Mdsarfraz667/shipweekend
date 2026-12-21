@@ -46,3 +46,10 @@ next-env.d.ts
 /playwright-report/
 /src/generated/
 !.env.example
+!.env.example
+
+# playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
