@@ -1,21 +1,60 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { toFormValues } from "@/components/profile/form-values";
+import { GateSlot } from "@/components/profile/gate-slot";
+import { ProfileForm } from "@/components/profile/profile-form";
 import { Card } from "@/components/ui";
+import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
+import { getEditableProfile } from "@/server/queries/profile";
 
 export const metadata: Metadata = { title: "Profile settings" };
 
-/** Placeholder: the profile feature (2) replaces this content. */
 export default async function ProfileSettingsPage() {
   const user = await requireUser("/settings/profile");
+  const profile = await getEditableProfile(user.id);
+  if (!profile) redirect("/signin");
+
+  const isComplete = profile.profileCompletedAt !== null;
+  const publicPath = profile.username ? `/u/${encodeURIComponent(profile.username)}` : null;
+
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl">Profile settings</h1>
-      <Card>
-        <p>
-          Signed in as <strong>{user.username ?? user.name}</strong>.
+    <div className="mx-auto max-w-2xl space-y-8">
+      <div className="space-y-2">
+        <h1 className="text-2xl">Profile settings</h1>
+        <p className="text-ink-muted">
+          Signed in as <strong className="text-ink">{user.username ?? user.name}</strong>.
+          {publicPath && isComplete ? (
+            <>
+              {" "}
+              <Link href={publicPath}>View your public profile</Link>
+            </>
+          ) : null}
         </p>
-        <p className="mt-2 text-ink-muted">Profile settings coming soon.</p>
-      </Card>
+      </div>
+
+      {isComplete ? null : (
+        <p className="rounded-lg border border-warning bg-warning-soft p-4 text-warning">
+          <strong>Complete your profile</strong> so teams can see your skills and when you can build.
+        </p>
+      )}
+
+      <section aria-labelledby="profile-form-heading">
+        <Card className="space-y-4">
+          <h2 id="profile-form-heading" className="text-xl">
+            Your developer profile
+          </h2>
+          <ProfileForm
+            initialValues={toFormValues(profile)}
+            timeZones={timeZones()}
+            intent="settings"
+            submitLabel="Save profile"
+          />
+        </Card>
+      </section>
+
+      <GateSlot />
     </div>
   );
 }
