@@ -44,24 +44,39 @@ afterEach(async () => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type Waiter = { query: string };
+const ROW_LOCK_STATEMENT = /FOR UPDATE/i;
 
+type Waiter = { pid: number; query: string; blockedBy: number[] };
+
+/** Backends of this test database that PostgreSQL reports as blocked on a heavyweight lock. */
 async function lockWaiters(): Promise<Waiter[]> {
   const { rows } = await monitor.query<Waiter>(
-    `SELECT query FROM pg_stat_activity
+    `SELECT pid, query, pg_blocking_pids(pid) AS "blockedBy" FROM pg_stat_activity
       WHERE datname = current_database() AND wait_event_type = 'Lock'
       ORDER BY query_start`,
   );
   return rows;
 }
 
-/** Polls until `count` backends are blocked on a lock; fails the test if that never happens. */
-async function waitForLockWaiters(count: number): Promise<Waiter[]> {
+/**
+ * Polls until `count` backends are blocked on a lock while running SELECT … FOR UPDATE; fails the
+ * test if that never happens (e.g. a call blocks on a later UPDATE instead of the row lock).
+ *
+ * Only rows whose `query` is the FOR UPDATE count. In pg_stat_activity, `query` comes from a
+ * snapshot of backend state taken when the monitor's statement starts, while `wait_event_type`
+ * is read live. So a backend that moves from lockTeam's `set_config` to its FOR UPDATE and blocks
+ * while the monitor's statement runs can show up as a Lock waiter with the old `set_config`
+ * text. A blocked backend cannot move on, so the next poll shows its current statement.
+ */
+async function waitForRowLockWaiters(count: number): Promise<Waiter[]> {
   const deadline = Date.now() + WAIT_FOR_WAITERS_MS;
   for (;;) {
     const waiters = await lockWaiters();
-    if (waiters.length >= count) return waiters;
-    if (Date.now() > deadline) throw new Error(`expected ${count} lock waiters, saw ${waiters.length}`);
+    const rowLockWaiters = waiters.filter((w) => ROW_LOCK_STATEMENT.test(w.query));
+    if (rowLockWaiters.length >= count) return rowLockWaiters;
+    if (Date.now() > deadline) {
+      throw new Error(`expected ${count} backends blocked in SELECT … FOR UPDATE, saw ${JSON.stringify(waiters)}`);
+    }
     await sleep(POLL_MS);
   }
 }
@@ -73,7 +88,9 @@ async function holdTeamLock(teamId: string) {
   openHolders.add(holder);
   await holder.query("BEGIN");
   await holder.query(`SELECT id FROM "Team" WHERE id = $1 FOR UPDATE`, [teamId]);
+  const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
   return {
+    pid: rows[0]!.pid,
     release: async () => {
       openHolders.delete(holder);
       await holder.query("ROLLBACK");
@@ -126,11 +143,12 @@ describe("startTeam vs acceptRequest (team row lock)", () => {
     const lock = await holdTeamLock(team.id);
 
     const start = startTeam(owner.id, { teamId: team.id }, testDeps());
-    const [startWaiter] = await waitForLockWaiters(1);
-    // The start is blocked on the row lock itself, not on its later UPDATE.
+    const [startWaiter] = await waitForRowLockWaiters(1);
+    // The start is blocked on the row lock itself, not on its later UPDATE, and by the holder.
     expect(startWaiter!.query).toMatch(/FOR UPDATE/i);
+    expect(startWaiter!.blockedBy).toEqual([lock.pid]);
     const accept = acceptRequest(owner.id, request.id, testDeps());
-    await waitForLockWaiters(2);
+    await waitForRowLockWaiters(2);
     await lock.release();
 
     expect(await start).toMatchObject({ ok: true });
@@ -143,9 +161,9 @@ describe("startTeam vs acceptRequest (team row lock)", () => {
     const lock = await holdTeamLock(team.id);
 
     const accept = acceptRequest(owner.id, request.id, testDeps());
-    await waitForLockWaiters(1);
+    await waitForRowLockWaiters(1);
     const start = startTeam(owner.id, { teamId: team.id }, testDeps());
-    await waitForLockWaiters(2);
+    await waitForRowLockWaiters(2);
     await lock.release();
 
     expect(await accept).toMatchObject({ ok: true });
@@ -182,7 +200,7 @@ describe("startTeam vs acceptRequest (team row lock)", () => {
           acceptRequest(owner.id, request.id, testDeps()),
         ]);
         if (lock) {
-          await waitForLockWaiters(2);
+          await waitForRowLockWaiters(2);
           await lock.release();
         }
         const [startSettled, acceptSettled] = await both;
