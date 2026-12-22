@@ -81,3 +81,39 @@ test("header: Ideas for everyone, Post an idea when signed in, aria-current, key
   }
   await expectNoSeriousAxeViolations(page);
 });
+
+test("browse lists only forming teams with an open role; the detail badge tells the real state", async ({ page, db }) => {
+  test.slow();
+  // A role name unique to this run, so the role filter isolates the seeded ideas from parallel tests.
+  const role = `Role${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const owner = await seedUser(db, { prefix: "hbrw" });
+  const forming = await seedTeam(db, { members: [owner], status: "FORMING", weekendDate: upcomingSaturday() });
+  await seedRoleSlot(db, forming.ideaId, role, 0);
+  const started = await seedTeam(db, { members: [owner], status: "STARTED", weekendDate: upcomingSaturday() });
+  await seedRoleSlot(db, started.ideaId, role, 0);
+  const closed = await seedTeam(db, { members: [owner], status: "FORMING", weekendDate: upcomingSaturday() });
+  await seedRoleSlot(db, closed.ideaId, role, 0);
+  await db.query(`UPDATE "Idea" SET status = 'CLOSED' WHERE id = $1`, [closed.ideaId]);
+
+  await page.goto(`/ideas?role=${role}`);
+  await expect(page.getByTestId("ideas-count")).toHaveText("1 idea matches your filters", SLOW);
+  await expect(page.getByRole("link", { name: forming.title })).toBeVisible();
+  await expect(page.getByRole("link", { name: started.title })).toHaveCount(0);
+
+  const roleRowOf = () => page.getByRole("region", { name: "Roles" }).getByRole("listitem").filter({ hasText: role });
+
+  await page.goto(`/ideas/${forming.ideaId}`);
+  await expect(page.getByTestId("idea-status")).toHaveText("Status: Open", SLOW);
+  await expect(roleRowOf()).toContainText("Open");
+
+  // Still reachable by direct link, but no longer advertised as open.
+  await page.goto(`/ideas/${started.ideaId}`);
+  await expect(page.getByTestId("idea-status")).toHaveText("Status: Building", SLOW);
+  await expect(roleRowOf()).toContainText("Closed");
+  await expect(roleRowOf()).not.toContainText("Open");
+
+  await page.goto(`/ideas/${closed.ideaId}`);
+  await expect(page.getByTestId("idea-status")).toHaveText("Status: Closed", SLOW);
+  await expect(roleRowOf()).toContainText("Closed");
+  await expect(roleRowOf()).not.toContainText("Open");
+});
