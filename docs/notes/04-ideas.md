@@ -141,6 +141,6 @@ GitHub client fail).
   them (they can no longer be created because the idea is CLOSED).
 - No "reopen" action — the plan does not ask for one.
 - Editing does not re-check the GitHub gate; the plan only requires ownership + FORMING.
-- Owner names on the idea page link to `/u/<username>`, which arrives with another
-  branch; until then that link 404s. The "View team page" link goes to `/teams/<team id>`
-  (feature 7) and is covered by e2e.
+- Owner names on the idea page link to `/u/<username>` (feature 2's public profile, now
+  on main; not asserted by the ideas e2e). The "View team page" link goes to
+  `/teams/<team id>` (feature 7) and is covered by e2e.
