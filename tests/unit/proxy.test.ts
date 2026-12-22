@@ -10,4 +10,9 @@ describe("isProtectedPath", () => {
     "%s is public",
     (path) => expect(isProtectedPath(path)).toBe(false),
   );
+
+  it("/dashboard is protected; look-alike paths are not", () => {
+    expect(isProtectedPath("/dashboard")).toBe(true);
+    expect(isProtectedPath("/dashboardx")).toBe(false);
+  });
 });
