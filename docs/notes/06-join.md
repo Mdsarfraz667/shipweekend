@@ -120,7 +120,24 @@ to *show*; it is not a security boundary.
 - **Lock timeout 5 s, pool wait 10 s, transaction cap 15 s** (`src/config/join.ts`). Raised from
   3/5/10 s after seeing the shared dev machine at load average ~37 on 8 cores.
 - **The viewer's gate status for the UI is read from the stored column** (no GitHub call while
-  rendering). The service still runs the real gate on submit.
+  rendering). The service still runs the real gate on submit: `requireEligibleDeveloper`
+  (feature 3) lets a fresh PASSED through, rejects a fresh FAILED with `GATE_FAILED`, and for
+  UNCHECKED / ERROR / stale runs **one** GitHub check and answers ok / `GATE_FAILED` /
+  `GATE_ERROR`. So `JoinSection` shows the profile link only for a stored FAILED; for
+  UNCHECKED or ERROR it shows the form with a note ("we will check your GitHub experience when
+  you send the request"), and the form shows the gate message if the check fails or errors.
+  `tests/integration/join-request.test.ts` covers each path (erroring client, throwing client,
+  stats below thresholds, passing stats, fresh FAILED without a GitHub call).
+- **`startTeam` takes the same lock** (`SELECT … FROM "Team" … FOR UPDATE`, shared `lockTeam`
+  helper and transaction settings exported from the join service). It re-reads status and goal
+  under the lock, keeps its conditional update as a backstop, and a lock wait past 5 s returns
+  `CONFLICT` "try again". Start and accept for one team now run strictly one after the other:
+  an accept queued behind a start sees STARTED and adds nobody; an accept queued before a start
+  joins while FORMING, then the start succeeds. `tests/integration/teams-start-lock.test.ts`
+  queues both orders behind a held lock (checked in `pg_stat_activity`, including that start
+  waits on the `FOR UPDATE` itself) and runs 20 concurrent start+accept iterations. Before this
+  change accept already re-read status under its own lock, so the data was safe, but start
+  blocked only on its final UPDATE; now every change to a team's state takes the row lock first.
 - **Known residual**: `closeIdea` (another feature) updates `Idea`, not `Team`, so it does not
   wait for the team lock. An accept that already passed the "idea OPEN" check can commit just
   after a close. If that matters, `closeIdea` should also `SELECT … FROM "Team" … FOR UPDATE`.
