@@ -58,6 +58,15 @@ enum NotificationType {
   DEMO_SUBMITTED
 }
 
+/// F-16: what a GitHub webhook delivery was (docs/DECISIONS.md D-024).
+enum RepoEventType {
+  PING
+  PUSH
+  PULL_REQUEST_OPENED
+  PULL_REQUEST_MERGED
+  PULL_REQUEST_CLOSED
+}
+
 model User {
   id            String    @id @default(cuid())
   name          String?
@@ -208,6 +217,7 @@ model Team {
   demo             Demo?
   confirmations    ParticipationConfirmation[]
   notifications    Notification[]
+  repoEvents       RepoEvent[]
 
   @@index([status, shippedAt])
 }
@@ -330,4 +340,36 @@ model Notification {
   team  Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
+}
+
+/// F-16 repository activity from a signed GitHub webhook delivery (docs/DECISIONS.md D-024).
+/// Only short, validated fields are kept; the raw payload is never stored. One delivery can
+/// match several teams that share a repository, so the delivery id is unique per team.
+model RepoEvent {
+  id            String        @id @default(cuid())
+  teamId        String
+  /// X-GitHub-Delivery header (a GUID). Replays of the same delivery are ignored.
+  deliveryId    String
+  type          RepoEventType
+  /// GitHub login of the sender (validated against GitHub's login pattern).
+  actorLogin    String
+  /// Push: branch name from refs/heads/… (max 255).
+  branch        String?
+  /// Push: number of commits in the delivery (capped).
+  commitCount   Int?
+  /// Push: first line of the first commit message, cut to 200 characters.
+  commitMessage String?
+  /// Pull request number and title (title cut to 200 characters).
+  prNumber      Int?
+  prTitle       String?
+  /// Compare / pull request link; only ever an https://github.com/ URL.
+  url           String?
+  /// When the delivery was received (payload timestamps are not trusted).
+  occurredAt    DateTime
+  createdAt     DateTime      @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, teamId])
+  @@index([teamId, occurredAt])
 }

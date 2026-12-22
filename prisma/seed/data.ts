@@ -71,6 +71,18 @@ export const seedUsername = (key: string): string => `${SEED_USERNAME_PREFIX}${k
 
 export type SeedRole = { name: string; memberKey?: string };
 
+export type SeedRepoEvent = {
+  type: "PING" | "PUSH" | "PULL_REQUEST_OPENED" | "PULL_REQUEST_MERGED" | "PULL_REQUEST_CLOSED";
+  actorLogin: string;
+  hoursAgo: number;
+  branch?: string;
+  commitCount?: number;
+  commitMessage?: string;
+  prNumber?: number;
+  prTitle?: string;
+  url?: string;
+};
+
 export type SeedTeam = {
   key: string;
   stage: string;
@@ -93,6 +105,8 @@ export type SeedTeam = {
   tasks?: Array<{ title: string; assigneeKey?: string; done: boolean }>;
   updates?: Array<{ authorKey: string; body: string; hoursAgo: number }>;
   demo?: { liveUrl: string; repoUrl: string; description: string; submittedByKey: string };
+  /** F-16 repo activity, as if delivered by the GitHub webhook `hoursAgo` hours before now. */
+  repoEvents?: SeedRepoEvent[];
   /** Participation answers: confirmer → subject → took part. Only for ended weekends. */
   confirmations?: Array<[confirmer: string, subject: string, tookPart: boolean]>;
 };
@@ -168,6 +182,21 @@ export function seedTeams(now: Date): SeedTeam[] {
       updates: [
         { authorKey: "eve", body: "Repo and CI are up. Everyone has push access.", hoursAgo: 2.5 },
         { authorKey: "gia", body: "Pull request query works against the sandbox org.", hoursAgo: 1 },
+      ],
+      repoEvents: [
+        { type: "PING", actorLogin: "seed-eve", hoursAgo: 2.9 },
+        {
+          type: "PUSH", actorLogin: "seed-eve", hoursAgo: 2.6, branch: "main", commitCount: 3, commitMessage: "Set up Next.js, CI and the database",
+          url: "https://github.com/example/seed-review-reminders/compare/1a2b3c4d5e6f...7a8b9c0d1e2f",
+        },
+        {
+          type: "PULL_REQUEST_OPENED", actorLogin: "seed-gia", hoursAgo: 1.2, prNumber: 2, prTitle: "GitHub API client for open pull requests",
+          url: "https://github.com/example/seed-review-reminders/pull/2",
+        },
+        {
+          type: "PULL_REQUEST_MERGED", actorLogin: "seed-eve", hoursAgo: 0.5, prNumber: 2, prTitle: "GitHub API client for open pull requests",
+          url: "https://github.com/example/seed-review-reminders/pull/2",
+        },
       ],
     },
     {
