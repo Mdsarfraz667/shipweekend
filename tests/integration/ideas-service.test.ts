@@ -3,6 +3,7 @@ import type { IdeaInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
 import type { Result } from "@/server/result";
 import { closeIdea, createIdea, updateIdea } from "@/server/services/ideas";
+import { acceptRequest } from "@/server/services/join-requests";
 import { resetDb } from "../setup/reset-db";
 import {
   TEST_NOW,
@@ -375,6 +376,76 @@ describe("closeIdea", () => {
 
     expect(await closeIdea(owner.id, "nope", testDeps())).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
     expect(await closeIdea(owner.id, idea.id, testDeps())).toMatchObject({ ok: false, error: { code: "RULE_VIOLATION" } });
+  });
+});
+
+describe("closeIdea and pending join requests (docs/notes/11b-integration.md)", () => {
+  async function ideaWithRequests() {
+    const owner = await createUser();
+    const { idea, roleSlots, team } = await createIdeaWithTeam({ ownerId: owner.id });
+    const [ana, ben, cara, dan] = [await createUser(), await createUser(), await createUser(), await createUser()];
+    const earlier = new Date("2026-01-05T09:00:00.000Z");
+    await addMember({ teamId: team.id, userId: ana.id, roleSlotId: roleSlots[0]!.id });
+    const accepted = await createJoinRequest({
+      ideaId: idea.id,
+      roleSlotId: roleSlots[0]!.id,
+      userId: ana.id,
+      status: "ACCEPTED",
+      decidedAt: earlier,
+    });
+    const declined = await createJoinRequest({
+      ideaId: idea.id,
+      roleSlotId: roleSlots[0]!.id,
+      userId: ben.id,
+      status: "DECLINED",
+      decidedAt: earlier,
+    });
+    const pendingA = await createJoinRequest({ ideaId: idea.id, roleSlotId: roleSlots[1]!.id, userId: cara.id });
+    const pendingB = await createJoinRequest({ ideaId: idea.id, roleSlotId: roleSlots[1]!.id, userId: dan.id });
+    return { owner, idea, team, earlier, accepted, declined, pending: [pendingA, pendingB] };
+  }
+
+  async function statusOf(id: string) {
+    return db.joinRequest.findUniqueOrThrow({ where: { id }, select: { status: true, decidedAt: true } });
+  }
+
+  it("declines every pending request in the same transaction and leaves decided ones untouched", async () => {
+    const { owner, idea, earlier, accepted, declined, pending } = await ideaWithRequests();
+
+    expect(await closeIdea(owner.id, idea.id, testDeps())).toEqual({ ok: true, data: { id: idea.id } });
+
+    for (const request of pending) {
+      expect(await statusOf(request.id)).toEqual({ status: "DECLINED", decidedAt: TEST_NOW });
+    }
+    expect(await statusOf(accepted.id)).toEqual({ status: "ACCEPTED", decidedAt: earlier });
+    expect(await statusOf(declined.id)).toEqual({ status: "DECLINED", decidedAt: earlier });
+    expect(await db.joinRequest.count({ where: { ideaId: idea.id, status: "PENDING" } })).toBe(0);
+  });
+
+  it("leaves pending requests PENDING when the close is refused (non-owner, or team started)", async () => {
+    const { idea, team, pending } = await ideaWithRequests();
+    const stranger = await createUser();
+    expect(await closeIdea(stranger.id, idea.id, testDeps())).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    for (const request of pending) expect((await statusOf(request.id)).status).toBe("PENDING");
+
+    await startTeam(team.id);
+    const owner = await db.idea.findUniqueOrThrow({ where: { id: idea.id }, select: { ownerId: true } });
+    expect(await closeIdea(owner.ownerId, idea.id, testDeps())).toMatchObject({
+      ok: false,
+      error: { code: "RULE_VIOLATION" },
+    });
+    for (const request of pending) expect((await statusOf(request.id)).status).toBe("PENDING");
+  });
+
+  it("a request declined by the close can no longer be accepted, and nobody joins", async () => {
+    const { owner, idea, team, pending } = await ideaWithRequests();
+    await closeIdea(owner.id, idea.id, testDeps());
+
+    const result = await acceptRequest(owner.id, pending[0]!.id, testDeps());
+    expect(result.ok).toBe(false);
+    expect(await db.teamMember.count({ where: { teamId: team.id } })).toBe(2);
+    expect((await db.team.findUniqueOrThrow({ where: { id: team.id } })).memberCount).toBe(2);
+    expect((await statusOf(pending[0]!.id)).status).toBe("DECLINED");
   });
 });
 
