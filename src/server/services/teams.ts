@@ -5,6 +5,7 @@ import type { TeamStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { err, fromZodError, ok, type Result } from "@/server/result";
+import { lockTeam, TEAM_LOCK_TX_OPTIONS, translateJoinDbError } from "@/server/services/join-requests";
 
 /*
  * Team page services (docs/PLAN.md §4). Every function takes (actorId, input, deps),
@@ -171,21 +172,35 @@ export async function startTeam(
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId } = parsed.data;
 
+  // Owner check outside the lock, so strangers never queue on the team row.
   const gate = await requireRole(teamId, actorId, "owner");
   if (!gate.ok) return gate.result;
-  const { team } = gate.access;
-  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
-  if (!team.goal) return err("RULE_VIOLATION", "Set the team goal before starting.");
-
-  // Conditional update: two simultaneous starts cannot both win, and a goal
-  // cleared in between cannot slip through.
   const startedAt = deps.now();
-  const updated = await db.team.updateMany({
-    where: { id: teamId, status: "FORMING", goal: { not: null } },
-    data: { status: "STARTED", startedAt },
-  });
-  if (updated.count === 0) return err("RULE_VIOLATION", "This team has already started.");
-  return ok({ status: "STARTED" as const, startedAt });
+
+  // Take the same Team row lock as acceptRequest/declineRequest (docs/notes/06-join.md),
+  // then re-read status and goal under it: start and accept run one after the other.
+  try {
+    return await db.$transaction(async (tx): Promise<Result<{ status: TeamStatus; startedAt: Date }>> => {
+      const locked = await lockTeam(tx, teamId);
+      if (!locked) return err("NOT_FOUND", TEAM_NOT_FOUND);
+      if (locked.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
+      const current = await tx.team.findUniqueOrThrow({ where: { id: teamId }, select: { goal: true } });
+      if (!current.goal) return err("RULE_VIOLATION", "Set the team goal before starting.");
+
+      // Still conditional (defence in depth if a future path skips the lock).
+      const updated = await tx.team.updateMany({
+        where: { id: teamId, status: "FORMING", goal: { not: null } },
+        data: { status: "STARTED", startedAt },
+      });
+      if (updated.count === 0) return err("RULE_VIOLATION", "This team has already started.");
+      return ok({ status: "STARTED" as const, startedAt });
+    }, TEAM_LOCK_TX_OPTIONS);
+  } catch (error) {
+    // Lock timeout / deadlock → CONFLICT "try again"; anything else is a real bug and is re-thrown.
+    const translated = translateJoinDbError(error);
+    if (translated) return translated;
+    throw error;
+  }
 }
 
 /** Members only. The assignee (optional) must be a member of the same team. */
