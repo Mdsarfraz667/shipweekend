@@ -23,6 +23,23 @@ export default async function ProfileSettingsPage() {
   const gateFirst = gate?.status !== "PASSED";
   const publicPath = profile.username ? `/u/${encodeURIComponent(profile.username)}` : null;
 
+  const gatePanel = <GateSlot key="gate-panel" />;
+  const profileSection = (
+    <section key="profile-form" aria-labelledby="profile-form-heading">
+      <Card className="space-y-4">
+        <h2 id="profile-form-heading" className="text-xl">
+          Your developer profile
+        </h2>
+        <ProfileForm
+          initialValues={toFormValues(profile)}
+          timeZones={timeZones()}
+          intent="settings"
+          submitLabel="Save profile"
+        />
+      </Card>
+    </section>
+  );
+
   return (
     <div className="mx-auto max-w-2xl space-y-8">
       <div className="space-y-2">
@@ -44,23 +61,11 @@ export default async function ProfileSettingsPage() {
         </p>
       )}
 
-      {gateFirst ? <GateSlot /> : null}
-
-      <section aria-labelledby="profile-form-heading">
-        <Card className="space-y-4">
-          <h2 id="profile-form-heading" className="text-xl">
-            Your developer profile
-          </h2>
-          <ProfileForm
-            initialValues={toFormValues(profile)}
-            timeZones={timeZones()}
-            intent="settings"
-            submitLabel="Save profile"
-          />
-        </Card>
-      </section>
-
-      {gateFirst ? null : <GateSlot />}
+      {/*
+        Keyed siblings in one array: when a re-check passes and the panel moves below the
+        form, React moves it instead of remounting it, so the re-check message survives.
+      */}
+      {gateFirst ? [gatePanel, profileSection] : [profileSection, gatePanel]}
     </div>
   );
 }
