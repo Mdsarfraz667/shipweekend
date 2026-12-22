@@ -152,6 +152,7 @@ the existing actions and revalidate the dashboard.
 
 **Outcome.** Built on `feat/14-dashboard`: `/dashboard` ("My weekend") with pending requests (Accept/Decline via the
 existing actions, requester fit), my ideas, my teams with a next-step sentence, and my requests; see D-022.
+Merged as 11fd0af, tagged `v1.3-dashboard`. No schema change.
 
 ## F-15 Idea search and weekend countdown (tag `v1.4-search-countdown`)
 
