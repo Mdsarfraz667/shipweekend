@@ -1,5 +1,5 @@
 import "server-only";
-import { weekendEnd } from "@/lib/dates";
+import { isWeekendOver, weekendEnd } from "@/lib/dates";
 import { computeReliability, type ReliabilityResult } from "@/lib/reliability";
 import { db } from "@/server/db";
 import { getDeps, type Deps } from "@/server/deps";
@@ -22,6 +22,8 @@ export type ConfirmationState = {
   closedReason: ConfirmingClosedReason | "NOT_MEMBER" | null;
   /** Monday 00:00 UTC after the team's weekend. */
   opensAt: Date;
+  /** True once `opensAt` has passed. */
+  weekendOver: boolean;
   /** Other members of the team (empty for non-members). */
   teammates: ConfirmationTeammate[];
 };
@@ -50,9 +52,10 @@ export async function getConfirmationState(
   if (!team) return null;
 
   const opensAt = weekendEnd(team.idea.weekendDate);
+  const weekendOver = isWeekendOver(team.idea.weekendDate, deps.now());
   const isMember = viewerId !== null && team.members.some((m) => m.user.id === viewerId);
   if (!isMember) {
-    return { teamId: team.id, isMember: false, open: false, closedReason: "NOT_MEMBER", opensAt, teammates: [] };
+    return { teamId: team.id, isMember: false, open: false, closedReason: "NOT_MEMBER", opensAt, weekendOver, teammates: [] };
   }
 
   const answers = await db.participationConfirmation.findMany({
@@ -74,7 +77,7 @@ export async function getConfirmationState(
     { status: team.status, weekendDate: team.idea.weekendDate },
     deps.now(),
   );
-  return { teamId: team.id, isMember: true, open: closedReason === null, closedReason, opensAt, teammates };
+  return { teamId: team.id, isMember: true, open: closedReason === null, closedReason, opensAt, weekendOver, teammates };
 }
 
 /** Loads every confirmation about `userId` and scores it (src/lib/reliability.ts). */

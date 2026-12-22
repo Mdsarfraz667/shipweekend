@@ -1,5 +1,6 @@
 import { Badge, Card } from "@/components/ui";
 import { formatTimestamp } from "@/lib/format-date";
+import { notStartedConfirmationNotice } from "@/lib/team-phase";
 import { getCurrentUser } from "@/server/auth/session";
 import { getConfirmationState, type ConfirmationTeammate } from "@/server/queries/participation";
 import { ConfirmParticipationForm } from "./confirm-participation-form";
@@ -39,7 +40,7 @@ export async function ParticipationSection({ teamId }: ParticipationSectionProps
           Who took part?
         </h2>
         {state.closedReason === "NOT_STARTED" ? (
-          <p className="text-ink-muted">This team never started, so there is nothing to confirm.</p>
+          <p className="text-ink-muted">{notStartedConfirmationNotice(state.weekendOver)}</p>
         ) : state.closedReason === "WEEKEND_NOT_OVER" ? (
           <p className="text-ink-muted">
             Confirming opens after the weekend, on{" "}

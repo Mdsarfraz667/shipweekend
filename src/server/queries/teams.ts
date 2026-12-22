@@ -1,7 +1,10 @@
 import "server-only";
 import { TEAM_LIMITS } from "@/config/teams";
 import type { TeamStatus } from "@/generated/prisma/client";
+import { isWeekendOver } from "@/lib/dates";
+import { teamDisplayStatus, type TeamDisplayStatus } from "@/lib/team-phase";
 import { db } from "@/server/db";
+import type { Deps } from "@/server/deps";
 
 export type TeamPageUser = {
   id: string;
@@ -36,8 +39,13 @@ export type TeamPage = {
     id: string;
     goal: string | null;
     repoUrl: string | null;
+    /** Team members only: always null for anyone else, whatever is stored. */
     chatUrl: string | null;
     status: TeamStatus;
+    /** What the status badge says; "WEEKEND_OVER" for a team whose weekend closed without shipping. */
+    displayStatus: TeamDisplayStatus;
+    /** True from Monday 00:00 UTC after the weekend: tasks and updates are read-only. */
+    weekendOver: boolean;
     memberCount: number;
     startedAt: Date | null;
     shippedAt: Date | null;
@@ -56,9 +64,14 @@ const publicUser = { id: true, username: true, name: true, image: true } as cons
 
 /**
  * Everything the team page shows. `viewerId` null = signed out.
- * Returns null for an unknown team id.
+ * Returns null for an unknown team id. The chat link is private to members: it is
+ * left out of the result (not just hidden) for everyone else.
  */
-export async function getTeamPage(teamId: string, viewerId: string | null): Promise<TeamPage | null> {
+export async function getTeamPage(
+  teamId: string,
+  viewerId: string | null,
+  deps: Pick<Deps, "now">,
+): Promise<TeamPage | null> {
   const team = await db.team.findUnique({
     where: { id: teamId },
     select: {
@@ -96,14 +109,17 @@ export async function getTeamPage(teamId: string, viewerId: string | null): Prom
     roleName: m.roleSlot?.name ?? null,
   }));
   const viewerMember = viewerId ? members.find((m) => m.id === viewerId) : undefined;
+  const weekendOver = isWeekendOver(team.idea.weekendDate, deps.now());
 
   return {
     team: {
       id: team.id,
       goal: team.goal,
       repoUrl: team.repoUrl,
-      chatUrl: team.chatUrl,
+      chatUrl: viewerMember ? team.chatUrl : null,
       status: team.status,
+      displayStatus: teamDisplayStatus(team.status, weekendOver),
+      weekendOver,
       memberCount: team.memberCount,
       startedAt: team.startedAt,
       shippedAt: team.shippedAt,

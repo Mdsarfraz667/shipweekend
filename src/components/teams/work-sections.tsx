@@ -12,9 +12,13 @@ type TasksSectionProps = {
   tasks: TeamPage["tasks"];
   members: TeamPage["members"];
   isMember: boolean;
+  /** After the weekend the list is read-only for everyone (the services refuse writes too). */
+  weekendOver: boolean;
 };
 
-export function TasksSection({ teamId, tasks, members, isMember }: TasksSectionProps) {
+export function TasksSection({ teamId, tasks, members, isMember: isTeamMember, weekendOver }: TasksSectionProps) {
+  // Members get the editable controls only while the weekend runs.
+  const isMember = isTeamMember && !weekendOver;
   const options: MemberOption[] = members.map((m) => ({ id: m.id, label: displayName(m) }));
   const doneCount = tasks.filter((t) => t.done).length;
 
@@ -67,9 +71,10 @@ export function TasksSection({ teamId, tasks, members, isMember }: TasksSectionP
   );
 }
 
-type UpdatesSectionProps = { teamId: string; updates: TeamPage["updates"]; isMember: boolean };
+type UpdatesSectionProps = { teamId: string; updates: TeamPage["updates"]; isMember: boolean; weekendOver: boolean };
 
-export function UpdatesSection({ teamId, updates, isMember }: UpdatesSectionProps) {
+export function UpdatesSection({ teamId, updates, isMember: isTeamMember, weekendOver }: UpdatesSectionProps) {
+  const isMember = isTeamMember && !weekendOver;
   return (
     <section aria-labelledby="updates-heading" className="space-y-4">
       <h2 id="updates-heading" className="text-xl">

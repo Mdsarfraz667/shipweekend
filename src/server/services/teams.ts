@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { TEAM_LIMITS } from "@/config/teams";
+import { isWeekendOver } from "@/lib/dates";
 import type { TeamStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
@@ -89,7 +90,7 @@ export type PostUpdateInput = z.input<typeof postUpdateSchema>;
 // ---------- access ----------
 
 type TeamAccess = {
-  team: { id: string; status: TeamStatus; goal: string | null };
+  team: { id: string; status: TeamStatus; goal: string | null; weekendDate: Date };
   isMember: boolean;
   isOwner: boolean;
 };
@@ -102,13 +103,14 @@ async function loadAccess(teamId: string, actorId: string): Promise<TeamAccess |
       id: true,
       status: true,
       goal: true,
+      idea: { select: { weekendDate: true } },
       members: { where: { userId: actorId }, select: { isOwner: true } },
     },
   });
   if (!team) return null;
   const membership = team.members[0];
   return {
-    team: { id: team.id, status: team.status, goal: team.goal },
+    team: { id: team.id, status: team.status, goal: team.goal, weekendDate: team.idea.weekendDate },
     isMember: Boolean(membership),
     isOwner: membership?.isOwner === true,
   };
@@ -117,6 +119,8 @@ async function loadAccess(teamId: string, actorId: string): Promise<TeamAccess |
 const TEAM_NOT_FOUND = "That team does not exist.";
 const MEMBERS_ONLY = "Only members of this team can do that.";
 const OWNER_ONLY = "Only the team owner can do that.";
+export const WEEKEND_OVER = "The weekend is over, so tasks and updates can no longer be changed.";
+export const GOAL_LOCKED = "The goal is locked once the team has started.";
 
 type Gate = { ok: true; access: TeamAccess } | { ok: false; result: Result<never> };
 
@@ -126,6 +130,19 @@ async function requireRole(teamId: string, actorId: string, role: "member" | "ow
   if (role === "owner" && !access.isOwner) return { ok: false, result: err("FORBIDDEN", OWNER_ONLY) };
   if (!access.isMember) return { ok: false, result: err("FORBIDDEN", MEMBERS_ONLY) };
   return { ok: true, access };
+}
+
+/**
+ * Member of a team whose weekend is still running (until Monday 00:00 UTC). Used by
+ * every task and update write: after the weekend the team's record is read-only.
+ */
+async function requireActiveMember(teamId: string, actorId: string, now: Date): Promise<Gate> {
+  const gate = await requireRole(teamId, actorId, "member");
+  if (!gate.ok) return gate;
+  if (isWeekendOver(gate.access.team.weekendDate, now)) {
+    return { ok: false, result: err("RULE_VIOLATION", WEEKEND_OVER) };
+  }
+  return gate;
 }
 
 /** True when `userId` is a member of `teamId` (used for assignees). */
@@ -140,7 +157,11 @@ const ASSIGNEE_NOT_MEMBER = "Tasks can only be assigned to members of this team.
 
 export type TeamSettings = { goal: string | null; repoUrl: string | null; chatUrl: string | null };
 
-/** Owner only. Sets any of goal / repoUrl / chatUrl; absent fields are left unchanged. */
+/**
+ * Owner only. Sets any of goal / repoUrl / chatUrl; absent fields are left unchanged.
+ * The goal can change only while the team is FORMING (starting locks in the plan);
+ * the links stay editable for good.
+ */
 export async function updateTeamSettings(
   actorId: string,
   input: UpdateTeamSettingsInput,
@@ -153,10 +174,19 @@ export async function updateTeamSettings(
 
   const gate = await requireRole(teamId, actorId, "owner");
   if (!gate.ok) return gate.result;
+  const goalLocked = err("RULE_VIOLATION", GOAL_LOCKED, { goal: [GOAL_LOCKED] });
+  if (changes.goal !== undefined && gate.access.team.status !== "FORMING") return goalLocked;
 
-  const team = await db.team.update({
-    where: { id: teamId },
+  // With a goal change, the write is conditional on FORMING so a start that lands in
+  // between cannot be followed by a goal edit.
+  const updated = await db.team.updateMany({
+    where: { id: teamId, ...(changes.goal !== undefined ? { status: "FORMING" as const } : {}) },
     data: changes,
+  });
+  if (updated.count === 0) return goalLocked;
+
+  const team = await db.team.findUniqueOrThrow({
+    where: { id: teamId },
     select: { goal: true, repoUrl: true, chatUrl: true },
   });
   return ok(team);
@@ -203,7 +233,7 @@ export async function startTeam(
   }
 }
 
-/** Members only. The assignee (optional) must be a member of the same team. */
+/** Members only, until the weekend is over. The assignee (optional) must be a member of the same team. */
 export async function addTask(
   actorId: string,
   input: AddTaskInput,
@@ -213,7 +243,7 @@ export async function addTask(
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId, title, assigneeId } = parsed.data;
 
-  const gate = await requireRole(teamId, actorId, "member");
+  const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
   if (assigneeId && !(await isTeamMember(teamId, assigneeId))) {
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
@@ -233,18 +263,17 @@ async function findTeamTask(teamId: string, taskId: string) {
 
 const TASK_NOT_FOUND = "That task does not exist on this team.";
 
-/** Members only. Sets the task's done flag to `done`. */
+/** Members only, until the weekend is over. Sets the task's done flag to `done`. */
 export async function toggleTask(
   actorId: string,
   input: ToggleTaskInput,
   deps: Deps,
 ): Promise<Result<{ taskId: string; done: boolean }>> {
-  void deps;
   const parsed = toggleTaskSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId, taskId, done } = parsed.data;
 
-  const gate = await requireRole(teamId, actorId, "member");
+  const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
   if (!(await findTeamTask(teamId, taskId))) return err("NOT_FOUND", TASK_NOT_FOUND);
 
@@ -252,18 +281,20 @@ export async function toggleTask(
   return ok({ taskId, done });
 }
 
-/** Members only. assigneeId null unassigns; otherwise it must be a member of the same team. */
+/**
+ * Members only, until the weekend is over. assigneeId null unassigns; otherwise it
+ * must be a member of the same team.
+ */
 export async function assignTask(
   actorId: string,
   input: AssignTaskInput,
   deps: Deps,
 ): Promise<Result<{ taskId: string; assigneeId: string | null }>> {
-  void deps;
   const parsed = assignTaskSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId, taskId, assigneeId } = parsed.data;
 
-  const gate = await requireRole(teamId, actorId, "member");
+  const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
   if (!(await findTeamTask(teamId, taskId))) return err("NOT_FOUND", TASK_NOT_FOUND);
   if (assigneeId && !(await isTeamMember(teamId, assigneeId))) {
@@ -274,7 +305,7 @@ export async function assignTask(
   return ok({ taskId, assigneeId });
 }
 
-/** Members only. Adds a progress update authored by the actor. */
+/** Members only, until the weekend is over. Adds a progress update authored by the actor. */
 export async function postUpdate(
   actorId: string,
   input: PostUpdateInput,
@@ -284,7 +315,7 @@ export async function postUpdate(
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId, body } = parsed.data;
 
-  const gate = await requireRole(teamId, actorId, "member");
+  const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
 
   const update = await db.progressUpdate.create({
