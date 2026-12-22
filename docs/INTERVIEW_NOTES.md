@@ -552,3 +552,55 @@ are the last line of defence.**
   `pg_stat_activity` too early). Fixed on `main` (`b1a1a39`: it now waits until it sees a
   backend waiting on the `FOR UPDATE` lock); only a handful of runs have been observed
   since, not a long soak.
+
+## 14. Owner dashboard (F-14)
+
+**Decisions**
+- **One server-rendered page over existing data.** `/dashboard` is a server component that
+  calls `getDashboard(session user id, deps)`. No schema change, no new write path.
+- **Every query filtered by the session user id.** The id never comes from the URL or the
+  client, so there is nothing to tamper with; only public fields of other users are
+  selected. An integration test serialises the result and checks it has no email, gate
+  field or chat link.
+- **Same words as the other pages.** Idea state comes from `ideaAvailability`, team stage
+  from `teamDisplayStatus`, so "Open", "Team full", "Building", "Weekend over" match the
+  idea and team pages by construction.
+- **Next step is a pure function.** `nextStep(team, deps)` in `src/lib/next-step.ts` maps
+  (status, goal set, demo in, owner or member, unanswered confirmations, `deps.now()`) to
+  one sentence and an optional link to the right heading on the team page. Unit tests
+  cover every case and 1 ms either side of Monday 00:00 UTC.
+- **No N+1.** Filtered `_count` (pending requests, open slots, the viewer's own
+  confirmations), one `groupBy` for tasks done, and one batched fit query for all pending
+  requests. The query count is fixed whatever the list sizes.
+- **Caps, not pagination.** Newest 50 ideas and teams, oldest 100 pending requests (a
+  queue), newest 50 own requests, with "and N more". Constants in `src/config/dashboard.ts`.
+- **Accept and Decline reuse the existing server actions.** The buttons were extracted
+  into `RequestDecision` and used on both pages; the actions also revalidate `/dashboard`.
+  After a decision the item leaves the list and focus moves to a status line that says
+  what happened, so keyboard and screen-reader users are not dropped.
+
+**Alternatives rejected**
+- *A separate dashboard API (route handler) fetched from the client.* Another endpoint to
+  secure, a loading spinner and a request waterfall for data the server can render
+  directly, and JSON that could leak more fields than the page needs.
+- *Client-side fetching with a cache library.* Nothing on the page updates live; server
+  actions plus `revalidatePath` already refresh it after a decision.
+- *Duplicating accept/decline in a dashboard action.* The team row lock, the 4-member
+  check and the slot rules would live in two places and drift.
+- *Calling `getRequesterFits` once per idea.* One query per idea; the batched
+  `getPendingRequesterFits` does the same in one.
+
+**Likely interview questions**
+1. *How do you stop someone seeing another owner's requests?* The page passes the session
+   user id; the query filters `idea.ownerId = viewer`. There is no id in the URL. The
+   accept/decline actions re-check ownership in the service anyway.
+2. *Why is the next step not stored?* It depends on the clock (Monday 00:00 UTC) and on
+   other rows; deriving it is cheaper than keeping it in sync and is easy to unit test.
+3. *What happens if two owners' tabs accept at once?* Exactly what happens on the idea
+   page: the same action and service, the same `FOR UPDATE` lock and CHECK constraint.
+4. *What if a user has 500 ideas?* They see the newest 50 and "and 450 more"; the counts
+   are exact. Pagination is the next step if that ever happens.
+5. *How is it tested?* Unit (next step, boundary), integration on real PostgreSQL (only the
+   viewer's rows, decided requests excluded, counts, caps, empty user, no private fields)
+   and Playwright on desktop and phone (accept and decline from the dashboard, member's
+   next step, empty states, signed-out redirect, header link, axe, 320 px).

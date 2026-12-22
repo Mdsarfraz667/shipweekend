@@ -233,3 +233,29 @@ polling or websockets for a live count (F-13 is explicitly page-load only); emai
 secret and outside service).
 Known gaps, left: no index on `actorId`/`ideaId`/`teamId` (cascades scan the table; fine at
 this size); no clean-up of old rows; the list is offset-paginated like the other lists.
+
+## D-022 The owner dashboard reads existing data and reuses the existing actions
+
+F-14 adds `/dashboard` ("My weekend") with no schema change. One query module,
+`src/server/queries/dashboard.ts`, takes the viewer id from the session (never from the
+URL) and filters every query by it; it selects only public fields of other users (name,
+username, avatar), never emails, gate data or chat links. It runs a fixed number of
+queries whatever the list sizes: filtered `_count` for pending requests and open slots,
+one `groupBy` for tasks done, and one batched `getPendingRequesterFits` (added to
+`src/server/queries/matching.ts`, same owner-worded fit as the idea page) instead of one
+`getRequesterFits` per idea. State words come from `ideaAvailability` and
+`teamDisplayStatus`, so the dashboard never disagrees with the idea and team pages. The
+next-step sentence is a pure function (`src/lib/next-step.ts`) of status, goal, demo,
+owner or member, unanswered confirmations and the injected clock. Caps (50 ideas, 50
+teams, 100 pending requests, 50 own requests) are named in `src/config/dashboard.ts`;
+above a cap the page says "and N more". Accept and Decline call the existing
+`acceptRequestAction` / `declineRequestAction` (the buttons moved into a shared
+`RequestDecision` component used by both pages); the actions now also revalidate
+`/dashboard`, and a sent join request revalidates it too. `/dashboard` is protected the
+same way as `/settings/profile` (proxy cookie check plus `requireUser`).
+Rejected: a separate dashboard API route with client-side fetching (a second permission
+surface and a loading waterfall for data the server already renders), and copying the
+accept/decline logic into a dashboard action (two places to keep the lock and gate rules
+in step).
+Known gaps: lists are capped rather than paginated; a decided request disappears from the
+dashboard instead of moving to a "decided" list (the idea page still shows it).
