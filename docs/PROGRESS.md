@@ -40,27 +40,27 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 8 | Demo submission | **merged**, form mounted on the team page (140821f) | feat/08-demos | d607b1d |
 | 9 | Gallery + shipped projects on profiles | **merged**, list mounted on public profiles (140821f) | feat/08-demos | d607b1d |
 | 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
-| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done; its fixes are on `fix/manual-pass` | feat/11a…11d | b1887d5 |
+| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
 
-- [ ] All 11 features built and committed, one or more commits per feature.
-- [ ] Lint, type-check, unit tests and Playwright tests all pass, and the production
+- [x] All 11 features built and committed, one or more commits per feature.
+- [x] Lint, type-check, unit tests and Playwright tests all pass, and the production
       build succeeds. Final command output pasted into this file.
-- [ ] Test sign-in path for local development and Playwright only, disabled in production.
-- [ ] Seed script: users who pass and fail the gate, ideas at every stage, a full team,
+- [x] Test sign-in path for local development and Playwright only, disabled in production.
+- [x] Seed script: users who pass and fail the gate, ideas at every stage, a full team,
       a shipped demo.
-- [ ] README: setup from a fresh clone, environment variables, how to run tests,
+- [x] README: setup from a fresh clone, environment variables, how to run tests,
       architecture diagram, key trade-offs with the rejected option for each.
-- [ ] docs/SETUP_FOR_HUMAN.md lists exactly what the owner must do in the morning.
-- [ ] docs/INTERVIEW_NOTES.md: per feature, main design decisions, alternatives rejected,
+- [x] docs/SETUP_FOR_HUMAN.md lists exactly what the owner must do in the morning.
+- [x] docs/INTERVIEW_NOTES.md: per feature, main design decisions, alternatives rejected,
       likely interview questions with answers.
-- [ ] A search of the repo and git history finds no secrets.
-- [ ] Race test: many simultaneous accepts on real PostgreSQL, team never exceeds 4,
+- [x] A search of the repo and git history finds no secrets.
+- [x] Race test: many simultaneous accepts on real PostgreSQL, team never exceeds 4,
       a role slot never gets two members, run 20 times in a loop.
-- [ ] Full-flow Playwright test (sign in, post idea, request to join, accept, start team,
+- [x] Full-flow Playwright test (sign in, post idea, request to join, accept, start team,
       submit demo, see it in the gallery) at phone and desktop widths.
-- [ ] This file ends with an honest report: what works, what is untested, what is in
+- [x] This file ends with an honest report: what works, what is untested, what is in
       BLOCKED.md.
 
 Other requirements from the brief that reviews must check: all input validated with Zod;
@@ -289,63 +289,117 @@ Console and server log: no errors or warnings on any page. The only non-200 resp
 the expected 404 for an unknown URL. No horizontal overflow at 390 or 1280; every page
 has one h1 and a title.
 
-Problems found (fixes on `fix/manual-pass`; this list is completed when it is merged):
+Problems found and fixed (branch `fix/manual-pass`, merged as 9c2e289; each has a test):
 
 - A. "Open ideas" (browse and landing page) listed ideas whose team was full, started or
-  shipped; the idea page showed the badge "Open" for them; a closed idea showed its
-  empty role as "Open".
-- B. The same date appeared in four formats ("Sat 26 Dec 2026", "Sat, Dec 26, 2026",
-  "Sat, 19 Dec 2026", "Dec 22, 2026").
-- C. A team whose weekend was over and that never shipped still said "Building" and
-  showed every form; a started or shipped team still showed the goal edit form.
-- D. A forming team's "Who took part?" card said "This team never started".
-- E. The team chat link was shown to every visitor, including signed-out ones.
-- F. On a phone the 40 skill checkboxes were one long column and the GitHub check panel
-  sat below them, although failing users are sent to that page to see their numbers.
-- G. Smaller: two error messages for an empty test sign-in username; header avatar
-  initials taken from the username ("SE" for every seed user); tiny initials in the
-  large profile avatar; idea not-found heading said "page"; "Loading ideas…" on a single
-  idea; uneven Edit / Close buttons on a phone; dense reliability paragraph; the seeded
-  demo had no screenshot.
+  shipped, and the idea page showed "Open" for them. Now browse lists only ideas that
+  can take a teammate (D-017); the idea badge says Open / Team full / Building / Shipped /
+  Weekend over / Closed; unfilled roles of a closed idea read "Closed".
+- B. The same date appeared in four formats. One module (`src/lib/format-date.ts`, UTC):
+  "Sat 26 Dec 2026", "22 Dec 2026", "22 Dec 2026, 20:36 UTC".
+- C. A team whose weekend was over still said "Building" with every form; the goal could
+  still be edited after the start, **and the server accepted it**. Now the goal is
+  locked on the server once the team starts, tasks and updates are refused on the server
+  after Monday 00:00 UTC, and the page shows "Weekend over" and a read-only record (D-018).
+- D. A forming team's "Who took part?" card said "This team never started". It now says
+  confirming opens after the weekend.
+- E. The team chat link was sent to every visitor, signed-out included. Now members only,
+  removed in the query, not just hidden (D-019).
+- F. On a phone the 40 skills were one long column and the GitHub check panel sat below
+  them. Skills are two columns on a phone; the panel has the anchor `#github-check`,
+  every "see what is missing" link points to it, and it is shown above the form for
+  users who have not passed.
+- G. One error message, not two, for an empty test sign-in username; avatar initials
+  from the display name everywhere and scaled to the avatar size; "We could not find
+  that idea" with a "Browse ideas" action; "Loading idea…"; even Edit / Close buttons on
+  a phone; reliability explanation as a lead sentence and three bullets.
 
-Orchestrator mistake during the pass: the "non-member" screenshots 25 and 26 were taken
-as seed-kai, who is a member of that team. They are retaken with a real non-member.
+After the merge all 38 states were captured again at both widths (the 76 files in
+`docs/screenshots/` are from the fixed app) and the changed pages were looked at again.
+Console and server log were clean again; no overflow; one h1 per page.
 
-Left as it is, on purpose: the Next.js dev-tools badge visible in the screenshots (dev
-mode only); the three-row header on a phone when signed in; light theme only; unknown
-idea/team/demo ids answer HTTP 200 with a not-found page instead of 404.
+Orchestrator mistake during the pass: the first "non-member" screenshots 25 and 26 were
+taken as seed-kai, who is a member of that team. The retake uses seed-cara.
+
+Found and not fixed:
+
+- The seeded demo has no screenshot, so the gallery shows a "NO SCREENSHOT" tile.
+  Screenshot URLs must be absolute https and the seed must not depend on an outside
+  host; validation was not loosened for this.
+- `startTeam` is still allowed after the team's weekend has passed.
+- Unknown idea, team and demo ids answer HTTP 200 with a not-found page, not 404.
+- Left on purpose: the Next.js dev-tools badge in the screenshots (dev mode only); the
+  three-row header on a phone when signed in; light theme only.
 
 ## Verification output
 
-Latest full run on `main` at 140821f (2026-12-23 00:25):
+Final run for v1-core, on `main` at 9c2e289 (2026-12-23, run by the orchestrator). The
+`v1-core` tag sits on the docs-and-screenshots commit directly after it; no code differs.
 
 ```
-$ eslint . --max-warnings=0        -> exit 0
-$ next typegen && tsc --noEmit     -> exit 0
-$ vitest run                       -> Test Files 1 failed | 38 passed (39) / Tests 1 failed | 530 passed (531)
-                                      (teams-start-lock.test.ts, flaky; passes alone: 6 passed)
-$ next build                       -> exit 0 (15 routes)
-$ playwright test                  -> 114 passed, 3 skipped (1.6m)
-$ RUNS=20 bash scripts/race-loop.sh (on feat/06-join before merge) -> all 20 runs passed in 124s
+$ pnpm lint        (eslint . --max-warnings=0)      -> exit 0
+$ pnpm typecheck   (next typegen && tsc --noEmit)   -> exit 0
+$ pnpm test        (vitest run)                     -> Test Files  47 passed (47)
+                                                       Tests  584 passed (584)
+$ pnpm build       (next build)                     -> exit 0
+$ RUNS=20 bash scripts/race-loop.sh                 -> race-loop: all 20 runs passed in 77s
+$ pnpm exec playwright test                         -> 4 skipped
+                                                       167 passed (4.3m)
 ```
+
+The 4 skipped tests are keyboard-navigation tests that run on the desktop project only.
+
+Secret scan on the same commit (17 refs, 111 commits; real values compared without
+printing them):
+
+```
+AUTH_SECRET (length 55): history lines=0 tracked files=0 other files in checkout=0 files in worktrees=7
+AUTH_GITHUB_ID (length 20): history lines=0 tracked files=0 other files in checkout=0 files in worktrees=0
+AUTH_GITHUB_SECRET (length 40): history lines=0 tracked files=0 other files in checkout=0 files in worktrees=0
+pattern gh[pousr]_..., github_pat_..., Ov23..., Iv1...., BEGIN ... PRIVATE KEY, AKIA...: 0 added lines in history each
+tracked env files: .env.example only (placeholders)
+```
+
+The 7 worktree hits are the git-ignored `.env` copies inside `.worktrees/`, removed in
+the disk clean-up. See the note at the top of this file about the GitHub client secret
+that was once shown on screen (never committed): regenerating it is still advised.
 
 ## Honest report
 
-(Interim, 2026-12-23 00:30. Replaced by the final report when the work is done.)
+(v1-core, 2026-12-23.)
 
-Works on main, with unit, integration and browser tests: test sign-in and sign-out,
-protected-page redirects, profile and onboarding, public profiles with shipped projects
-and reliability, the GitHub gate with a mocked GitHub and its panel on the settings page,
-posting, editing, closing and browsing ideas, the team page (goal, links, tasks, updates,
-start), demo submission from the team page, the gallery and demo pages, participation
-confirmation.
+**What works**, each covered by integration tests on real PostgreSQL and by Playwright at
+desktop and phone widths: test sign-in (development and tests only; not registered when
+NODE_ENV is production) and sign-out; protected-page redirects; onboarding, profile
+settings and public profiles with shipped projects and reliability; the GitHub gate with
+a mocked GitHub, its numbers panel and re-check; posting, editing and closing ideas;
+browse with filters and pagination; join requests (request, accept, decline) with the
+4-member limit held under 20 simultaneous accepts, 20 times in a loop; the team page
+(goal, links, tasks, updates, start); demo submission, gallery and demo pages;
+participation confirmation and the reliability score; the seed script; the whole flow
+from sign-in to a demo in the gallery, in one Playwright test at both widths and once
+more by hand in Chrome.
 
-Works in services and integration tests but not yet reachable in the browser: join
-requests (request, accept, decline) and the team-limit race test. The join section is
-not mounted on the idea page yet.
+**What is untested or only partly tested:**
 
-Known defect on main: one flaky integration test (see the log entry for 140821f).
+- Real GitHub sign-in and the real GitHub API have never been exercised. Every automated
+  test uses the test sign-in and a mocked GitHub. Whether the merged-pull-request search
+  counts what we expect with the `read:user` scope, and the exact rate-limit error
+  shapes, are unverified (BLOCKED.md B-001).
+- The CI workflow file has never run on GitHub (nothing was pushed).
+- A production deployment has never been made; only `next build` was run. Playwright
+  runs against `next dev`.
+- Docker Compose was not used: Docker is not installed here, PostgreSQL is the local
+  Homebrew server.
+- Accessibility was checked with axe, keyboard-only tests and by eye; no screen reader
+  was used.
+- Test coverage was not measured as a percentage.
+- The manual browser pass looked at 38 page states; it is not proof that every state
+  of every page looks right.
 
-Not finished: seed script, README, SETUP_FOR_HUMAN, INTERVIEW_NOTES, full-flow Playwright
-test, final secret scan. Untested: real GitHub sign-in (BLOCKED.md B-001); CI has never
-run on GitHub.
+**Known defects and limits:** the test sign-in (development only) can sign in as any
+existing username and rewrites that user's stored gate numbers; unknown ids answer 200
+with a not-found page; `startTeam` is allowed after the weekend; `closeIdea` takes its
+row lock without a lock timeout; the seeded demo has no screenshot.
+
+**In BLOCKED.md:** B-001, real GitHub sign-in needs a manual sign-in by the owner.

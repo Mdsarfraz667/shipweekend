@@ -157,3 +157,28 @@ Rejected (reasoning added when this entry was written; the rule itself was recor
 docs/PROGRESS.md on 2026-12-23 00:10): raising Playwright timeouts further (hides real
 slowness and still flakes) and fewer workers per run (each run still starts its own dev
 server and compiles it).
+
+## D-017 "Open ideas" means an idea that can still take a teammate
+
+Found in the manual browser pass (2026-12-23). Browse and the landing page list an idea
+only when it is OPEN, its team is still FORMING and at least one role is unfilled. The
+server already refused join requests to a started team, so listing those ideas under
+"looking for teammates" was misleading. The idea page stays reachable by link and its
+badge says Open, Team full, Building, Shipped, Weekend over or Closed.
+Rejected: keep listing every OPEN idea and only change the badge (the list would still
+promise something the server refuses).
+
+## D-018 After the start and after the weekend, a team's record is fixed
+
+The goal can be edited only while the team is FORMING (the brief: starting locks in the
+plan). From Monday 00:00 UTC after the weekend, tasks and progress updates are read-only
+(the server refuses the writes; the forms are not rendered), and a started team that did
+not ship reads "Weekend over". Repo and chat links stay editable by the owner. No schema
+change: the state is derived from the weekend date and the injected clock.
+Known gap, left: `startTeam` is still allowed after the weekend has passed.
+
+## D-019 The team chat link is for members only
+
+`getTeamPage` returns `chatUrl: null` to anyone who is not a member of the team, so an
+invite link cannot be read by a visitor or a signed-out user. The repository link stays
+public. Rejected: hiding it in the component only (the value would still be sent).
