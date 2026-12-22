@@ -1,15 +1,9 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-import { Pool } from "pg";
-import { e2eDatabaseUrl, requireTestDatabaseUrl } from "../setup/isolation";
+import type { Page } from "@playwright/test";
+import { expect, test, type Pool } from "./db";
 import { uniqueUsername } from "./helpers";
-
-// Small data helper connected to this worktree's e2e database (the one `next dev` uses).
-// Plain `pg` with parameterised SQL: the generated Prisma 7 client is ESM-only
-// (import.meta), which Playwright's CommonJS test loader cannot import.
-const pool = new Pool({ connectionString: e2eDatabaseUrl(requireTestDatabaseUrl(), process.cwd()), max: 2 });
 
 /** `next dev` compiles a route on its first request; under load that can take most of a test's budget. */
 const COMPILE_TIMEOUT = 120_000;
@@ -22,16 +16,15 @@ test.beforeAll(async ({ request }) => {
   await request.get("/demos/warmup-unknown-id", { timeout: COMPILE_TIMEOUT });
 });
 
-test.afterAll(async () => {
-  await pool.end();
-});
-
 type SeededDemo = { demoId: string; teamId: string; title: string; owner: string; member: string };
 
 const SATURDAY = "2026-01-10";
 
 /** Owner + "Frontend" member, team SHIPPED with a demo. Unique names so parallel tests never collide. */
-async function seedShippedDemo(options: { screenshotUrl?: string | null; description?: string } = {}): Promise<SeededDemo> {
+async function seedShippedDemo(
+  pool: Pool,
+  options: { screenshotUrl?: string | null; description?: string } = {},
+): Promise<SeededDemo> {
   const id = () => `e2e_${randomUUID()}`;
   const owner = uniqueUsername("own");
   const member = uniqueUsername("mem");
@@ -88,8 +81,8 @@ async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
 
-test("the gallery lists a shipped demo and opens its detail page", async ({ page }) => {
-  const seeded = await seedShippedDemo();
+test("the gallery lists a shipped demo and opens its detail page", async ({ page, db }) => {
+  const seeded = await seedShippedDemo(db);
   await page.goto("/demos");
   await expect(page).toHaveTitle("Shipped demos · ShipWeekend");
   await expect(page.getByRole("heading", { level: 1, name: "Shipped demos" })).toBeVisible();
@@ -107,8 +100,8 @@ test("the gallery lists a shipped demo and opens its detail page", async ({ page
   await expect(page).toHaveTitle(`${seeded.title} · ShipWeekend`);
 });
 
-test("the detail page shows roles and links each member to their profile", async ({ page }) => {
-  const seeded = await seedShippedDemo();
+test("the detail page shows roles and links each member to their profile", async ({ page, db }) => {
+  const seeded = await seedShippedDemo(db);
   await page.goto(`/demos/${seeded.demoId}`);
 
   const team = page.getByRole("complementary");
@@ -125,8 +118,8 @@ test("the detail page shows roles and links each member to their profile", async
   await expect(page).toHaveURL(`/u/${seeded.member}`, { timeout: NAVIGATION_TIMEOUT });
 });
 
-test("a broken screenshot URL shows the placeholder", async ({ page }) => {
-  const seeded = await seedShippedDemo({ screenshotUrl: "https://screenshot.invalid/broken.png" });
+test("a broken screenshot URL shows the placeholder", async ({ page, db }) => {
+  const seeded = await seedShippedDemo(db, { screenshotUrl: "https://screenshot.invalid/broken.png" });
   await page.goto(`/demos/${seeded.demoId}`);
   const placeholder = page.getByTestId("screenshot-placeholder");
   await placeholder.or(page.getByRole("img", { name: `Screenshot of ${seeded.title}` })).first().scrollIntoViewIfNeeded();
@@ -152,8 +145,8 @@ test("an unknown demo id shows not found", async ({ page }) => {
   await expect(page.locator('meta[name="robots"][content*="noindex"]').first()).toBeAttached();
 });
 
-test("/demos and /demos/[id] have no serious or critical axe violations", async ({ page }) => {
-  const seeded = await seedShippedDemo({ screenshotUrl: "https://screenshot.invalid/a11y.png" });
+test("/demos and /demos/[id] have no serious or critical axe violations", async ({ page, db }) => {
+  const seeded = await seedShippedDemo(db, { screenshotUrl: "https://screenshot.invalid/a11y.png" });
   await page.goto("/demos");
   await expect(page.getByTestId("demo-card").first()).toBeVisible();
   await expectNoSeriousAxeViolations(page);
@@ -163,9 +156,9 @@ test("/demos and /demos/[id] have no serious or critical axe violations", async 
   await expectNoSeriousAxeViolations(page);
 });
 
-test("no horizontal scroll at phone width", async ({ page }) => {
+test("no horizontal scroll at phone width", async ({ page, db }) => {
   const longWord = "Supercalifragilisticexpialidocious".repeat(4);
-  const seeded = await seedShippedDemo({ description: `A long word does not break the layout: ${longWord}.` });
+  const seeded = await seedShippedDemo(db, { description: `A long word does not break the layout: ${longWord}.` });
   await page.setViewportSize({ width: 375, height: 812 });
 
   await page.goto("/demos");
