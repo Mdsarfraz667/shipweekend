@@ -93,3 +93,30 @@ describe("getTeamPage", () => {
     expect(shipped?.team).toMatchObject({ status: "SHIPPED", displayStatus: "SHIPPED", weekendOver: true });
   });
 });
+
+describe("getTeamPage countdown (F-15)", () => {
+  // The default weekend is Saturday 2026-01-10; it closes Monday 2026-01-12 00:00 UTC.
+  const saturdayEvening = new Date("2026-01-10T18:30:00.000Z");
+  const monday = new Date("2026-01-12T00:00:00.000Z");
+
+  it("says where the weekend is, from the same clock as the status", async () => {
+    const { team } = await setup();
+    expect((await getTeamPage(team.id, null, deps))?.team.countdown).toEqual({ phase: "before", sentence: "Starts in 3 days" });
+    const during = await getTeamPage(team.id, null, testDeps({ now: saturdayEvening }));
+    expect(during?.team.countdown).toEqual({ phase: "during", sentence: "Weekend in progress: 1 day 5 hours left" });
+    const after = await getTeamPage(team.id, null, testDeps({ now: monday }));
+    expect(after?.team).toMatchObject({ weekendOver: true, countdown: { phase: "after", sentence: "Ended today" } });
+  });
+
+  it("gives a started team without a demo the time left to submit, until Monday 00:00 UTC", async () => {
+    const { team, owner } = await setup();
+    expect((await getTeamPage(team.id, null, testDeps({ now: saturdayEvening })))?.team.demoDue).toBeNull(); // still forming
+    await startTeam(team.id);
+    const page = await getTeamPage(team.id, null, testDeps({ now: saturdayEvening }));
+    expect(page?.team.demoDue).toBe("Demo due in 1 day 5 hours (Monday 00:00 UTC)");
+    expect((await getTeamPage(team.id, null, testDeps({ now: monday })))?.team.demoDue).toBeNull();
+
+    await createDemo({ teamId: team.id, submittedById: owner.id });
+    expect((await getTeamPage(team.id, null, testDeps({ now: saturdayEvening })))?.team.demoDue).toBeNull();
+  });
+});

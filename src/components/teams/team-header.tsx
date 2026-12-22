@@ -28,12 +28,20 @@ export function TeamHeader({ idea, team }: TeamHeaderProps) {
             {formatWeekendDate(idea.weekendDate)}
           </time>
         </span>
+        <span className="font-semibold text-ink" data-testid="team-countdown">
+          {team.countdown.sentence}
+        </span>
         {team.startedAt ? (
           <span>
             Started <time dateTime={team.startedAt.toISOString()}>{formatTimestamp(team.startedAt)}</time>
           </span>
         ) : null}
       </div>
+      {team.demoDue ? (
+        <p className="text-sm font-semibold text-ink" data-testid="demo-due">
+          {team.demoDue}
+        </p>
+      ) : null}
       {idea.stack.length > 0 ? (
         <ul aria-label="Stack" className="flex flex-wrap gap-2">
           {idea.stack.map((item) => (

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { IDEA_EXCERPT_LENGTH, TEAM_MAX_MEMBERS } from "@/config/ideas";
 import { FitSummary } from "@/components/matching/fit-summary";
+import { weekendCountdown } from "@/lib/countdown";
 import { formatWeekendDate } from "@/lib/format-date";
 import type { MatchResult } from "@/lib/matching";
 import type { IdeaCard as IdeaCardData } from "@/server/queries/ideas";
@@ -14,14 +15,20 @@ export function excerpt(text: string, max: number = IDEA_EXCERPT_LENGTH): string
 /**
  * One idea in the browse list. The title links to the detail page. `fit` is the
  * viewer's best-fitting open role (F-12), only for a signed-in viewer with a completed profile.
+ * `now` is the server's clock for this request (deps.now()), used for the countdown line.
  */
-export function IdeaCard({ idea, fit = null }: { idea: IdeaCardData; fit?: MatchResult | null }) {
+export function IdeaCard({ idea, now, fit = null }: { idea: IdeaCardData; now: Date; fit?: MatchResult | null }) {
   const titleId = `idea-${idea.id}-title`;
   return (
     <article aria-labelledby={titleId} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-surface p-5 shadow-card">
-      <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">
-        <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
-      </p>
+      <div className="space-y-0.5">
+        <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
+        </p>
+        <p className="text-sm font-semibold text-ink" data-testid="idea-countdown">
+          {weekendCountdown(idea.weekendDate, now).sentence}
+        </p>
+      </div>
       <h2 id={titleId} className="text-lg leading-snug [overflow-wrap:anywhere]">
         <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">
           {idea.title}
