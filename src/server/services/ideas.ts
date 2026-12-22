@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
+import { declinePendingRequests } from "@/server/services/join-requests";
 
 type Tx = Prisma.TransactionClient;
 
@@ -175,10 +176,7 @@ export async function closeIdea(actorId: string, rawIdeaId: unknown, deps: Deps)
     const loaded = await loadForOwnerChange(tx, actorId, ideaId);
     if (!loaded.ok) return loaded;
     await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
-    await tx.joinRequest.updateMany({
-      where: { ideaId, status: "PENDING" },
-      data: { status: "DECLINED", decidedAt: deps.now() },
-    });
+    await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now() });
     return ok({ id: ideaId });
   });
 }

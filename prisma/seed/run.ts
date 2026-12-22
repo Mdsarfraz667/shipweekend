@@ -3,7 +3,7 @@
  * (`pnpm db:seed`) and by tests/integration/seed.test.ts.
  *
  * Idempotent: in one transaction it deletes every `seed-` user (and, by cascade, their
- * ideas, teams, requests, tasks, updates, demos and confirmations), then creates the
+ * ideas, teams, requests, tasks, updates, demos, confirmations and notifications), then creates the
  * same rows again with the same fixed ids. Running it twice leaves the same data.
  * Rows created by real people are not touched, except that a real team which had
  * accepted a seed user loses that member (and its memberCount goes down by one).
@@ -15,6 +15,7 @@ import {
   type SeedTeam, type SeedUser,
 } from "./data";
 import { assertDevDatabase, assertNotProduction, type SeedEnv } from "./guard";
+import { seedNotificationRows } from "./notifications";
 
 type Tx = Prisma.TransactionClient;
 
@@ -124,6 +125,7 @@ async function createTeam(tx: Tx, spec: SeedTeam, now: Date): Promise<void> {
   const slotIds = spec.roles.map((_, i) => id("slot", `_${i}`));
   const filled = spec.roles.flatMap((r, i) => (r.memberKey ? [{ userKey: r.memberKey, slotId: slotIds[i] }] : []));
   const joinedAt = new Date(spec.createdAt.getTime() + HOUR_MS);
+  const pendingAt = new Date(now.getTime() - HOUR_MS);
 
   await tx.idea.create({
     data: {
@@ -166,7 +168,7 @@ async function createTeam(tx: Tx, spec: SeedTeam, now: Date): Promise<void> {
       })),
       ...(spec.pending ?? []).map((p) => ({
         ideaId, roleSlotId: slotIds[p.roleIndex], userId: user(p.userKey), message: p.message,
-        status: "PENDING" as const, createdAt: new Date(now.getTime() - HOUR_MS),
+        status: "PENDING" as const, createdAt: pendingAt,
       })),
     ],
   });
@@ -195,12 +197,15 @@ async function createTeam(tx: Tx, spec: SeedTeam, now: Date): Promise<void> {
       teamId, confirmerId: user(confirmer), subjectId: user(subject), tookPart,
     })),
   });
+  await tx.notification.createMany({
+    data: seedNotificationRows(spec, { ideaId, teamId, joinedAt, pendingAt, userId: user }, now),
+  });
 }
 
 /** Row counts of everything the seed owns (used in the summary and by the test). */
 export async function countSeedRows(client: PrismaClient): Promise<Record<string, number>> {
   const owned = { idea: { owner: seedUserFilter } } satisfies Prisma.TeamWhereInput;
-  const [users, ideas, roleSlots, teams, members, joinRequests, tasks, updates, demos, confirmations] = await Promise.all([
+  const [users, ideas, roleSlots, teams, members, joinRequests, tasks, updates, demos, confirmations, notifications] = await Promise.all([
     client.user.count({ where: seedUserFilter }),
     client.idea.count({ where: { owner: seedUserFilter } }),
     client.roleSlot.count({ where: { idea: { owner: seedUserFilter } } }),
@@ -211,6 +216,7 @@ export async function countSeedRows(client: PrismaClient): Promise<Record<string
     client.progressUpdate.count({ where: { team: owned } }),
     client.demo.count({ where: { team: owned } }),
     client.participationConfirmation.count({ where: { team: owned } }),
+    client.notification.count({ where: { user: seedUserFilter } }),
   ]);
-  return { users, ideas, roleSlots, teams, members, joinRequests, tasks, updates, demos, confirmations };
+  return { users, ideas, roleSlots, teams, members, joinRequests, tasks, updates, demos, confirmations, notifications };
 }
