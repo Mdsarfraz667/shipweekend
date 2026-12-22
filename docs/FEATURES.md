@@ -59,3 +59,49 @@ Matching never changes who may request or accept: the gate and team rules are un
   signed-out visitor; axe on the changed pages; no overflow at 320px.
 
 **Outcome.** (pending)
+
+## F-13 In-app notifications (tag `v1.2-notifications`)
+
+**What.** A bell in the header with an unread count, and a page `/notifications` that
+lists the newest first. Five events create notifications:
+
+| Event | Who is told |
+|---|---|
+| Join request received | the idea owner |
+| Join request accepted | the requester |
+| Join request declined | the requester (also when the idea is closed and pending requests are declined) |
+| Team started | every member except the one who started it |
+| Demo submitted (first submit, not edits) | every member except the submitter |
+
+Each row links to the idea or team page. Opening the page does not mark anything;
+"Mark all as read" and a per-row "Mark as read" do. The bell shows the count (capped
+display "9+") as text for screen readers too ("Notifications, 3 unread").
+
+**Why.** Today an owner only learns about a request by opening the idea page, and a
+requester only learns the answer by going back to look. On a 48-hour timeline that
+delay decides whether a team forms. In-app only: no email, so no new secret or outside
+service is needed.
+
+**Design.** One new table `Notification` (id, userId, type enum, ideaId?, teamId?,
+actorId?, createdAt, readAt?), index (userId, readAt, createdAt). One migration. The row
+is written inside the same transaction as the event (request, accept, decline, close,
+start, first demo submit), so a notification exists exactly when the event happened.
+Text is built at read time from the type and the linked rows, so it never goes stale
+and stores no copy of user text. Reads and "mark read" take the user id from the
+session; a user can never read or mark another user's rows. The list is paginated and
+capped. No polling and no push: the count is read on each page load (live updates are
+a later feature).
+
+**How it is tested.**
+
+- Integration (real PostgreSQL): each of the five events creates the right rows for the
+  right users and none for the actor; a failed or refused action creates none (rolled
+  back with the transaction); demo edit creates none; mark-read only touches the
+  caller's rows; another user's notification id is refused; unread count is right.
+- The existing race test still holds: 20 simultaneous accepts create exactly as many
+  "accepted" notifications as members added.
+- Playwright, desktop and phone: owner sees the bell count after a request, opens the
+  list, follows the link, marks as read and the count drops; requester sees "accepted";
+  empty state; axe; 320px.
+
+**Outcome.** (pending)
