@@ -274,6 +274,18 @@ are unmerged, and continue from there without redoing merged work.
   lint 0, type-check 0, vitest 41 files / 544 tests, build 0, Playwright 153 passed /
   4 skipped (3.8m).
 
+- 2026-12-23 03:25 — Manual-pass fixes merged (9c2e289), docs and screenshots committed
+  (99bad74), `v1-core` tagged on 99bad74. Details in the sections below.
+
+- 2026-12-23 03:35 — Disk clean-up: removed the 7 merged worktrees (about 7.6 GB), 16
+  merged local branches, 13 per-worktree test databases and the root `.next` folder.
+  Kept: `shipweekend_dev`, `shipweekend_test`, `shipweekend_test_e2e`. Everything removed
+  was fully merged into main (checked with `git branch --no-merged main`: empty) and
+  every worktree was clean.
+
+- 2026-12-23 03:40 — Hardening pass started (Opus subagent, `fix/hardening`). Spec for
+  the first new feature written: docs/FEATURES.md F-12, explainable matching.
+
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
 How it was done: `pnpm install --frozen-lockfile`, `pnpm db:deploy`, `pnpm db:seed`,
