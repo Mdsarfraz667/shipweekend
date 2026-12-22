@@ -1,0 +1,149 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { nextSaturday, toIsoDate } from "../../src/lib/dates";
+import { uniqueUsername } from "./helpers";
+
+/**
+ * Plain-SQL seeding for the integration specs (the Prisma client cannot be
+ * imported in Playwright). Every row gets a fresh id and unique names, so
+ * parallel tests never collide.
+ */
+
+export type SeededUser = { id: string; username: string };
+
+export type TeamStatus = "FORMING" | "STARTED" | "SHIPPED";
+
+export type SeededTeam = { teamId: string; ideaId: string; title: string };
+
+/** A Saturday whose weekend closed long ago (confirming is open, demos are closed). */
+export const PAST_SATURDAY = "2026-01-10";
+
+/** The coming Saturday: the weekend has not closed (demos editable, confirming not open yet). */
+export function upcomingSaturday(): string {
+  return toIsoDate(nextSaturday(new Date()));
+}
+
+const newId = (): string => `e2e_${randomUUID()}`;
+
+/**
+ * Prisma stores DateTime as UTC in "timestamp without time zone" columns. Plain
+ * `now()` (and a JS Date sent through pg) would store the database session's
+ * local time instead, which can sort seeded rows hours "into the future".
+ */
+const UTC_NOW = `(now() AT TIME ZONE 'UTC')`;
+
+export async function seedUser(
+  pool: Pool,
+  options: {
+    prefix?: string;
+    email?: string;
+    gate?: { status: "PASSED" | "FAILED"; mergedPrs: number; contributions: number };
+  } = {},
+): Promise<SeededUser> {
+  const user = { id: newId(), username: uniqueUsername(options.prefix ?? "usr") };
+  await pool.query(
+    `INSERT INTO "User" (id, username, name, email, "gateStatus", "githubCreatedAt", "gateMergedPrs",
+       "gateContributions", "gateCheckedAt", "createdAt", "updatedAt")
+     VALUES ($1, $2, $2, $3, $4::"GateStatus",
+       CASE WHEN $5 THEN ${UTC_NOW} - interval '1000 days' END, $6, $7,
+       CASE WHEN $5 THEN ${UTC_NOW} END, ${UTC_NOW}, ${UTC_NOW})`,
+    [
+      user.id,
+      user.username,
+      options.email ?? null,
+      options.gate?.status ?? "UNCHECKED",
+      Boolean(options.gate),
+      options.gate?.mergedPrs ?? null,
+      options.gate?.contributions ?? null,
+    ],
+  );
+  return user;
+}
+
+/**
+ * Idea + team. The first member is the owner; every other member gets a role
+ * slot. `memberCount` matches the members (CHECK 1..4).
+ */
+export async function seedTeam(
+  pool: Pool,
+  options: { members: SeededUser[]; status: TeamStatus; weekendDate: string; title?: string },
+): Promise<SeededTeam> {
+  const [owner, ...others] = options.members;
+  if (!owner) throw new Error("seedTeam needs at least one member");
+  const team = { teamId: newId(), ideaId: newId(), title: options.title ?? `Integration ${uniqueUsername("t")}` };
+  const started = options.status !== "FORMING";
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO "Idea" (id, "ownerId", title, problem, stack, "weekendDate", "updatedAt")
+       VALUES ($1, $2, $3, 'Seeded by the integration e2e specs.', ARRAY['typescript','postgres'], $4, ${UTC_NOW})`,
+      [team.ideaId, owner.id, team.title, options.weekendDate],
+    );
+    await client.query(
+      `INSERT INTO "Team" (id, "ideaId", goal, status, "memberCount", "startedAt", "shippedAt", "createdAt", "updatedAt")
+       VALUES ($1, $2, 'ship a working demo', $3::"TeamStatus", $4, $5::date,
+         CASE WHEN $6 THEN ${UTC_NOW} END, ${UTC_NOW}, ${UTC_NOW})`,
+      [
+        team.teamId,
+        team.ideaId,
+        options.status,
+        options.members.length,
+        started ? options.weekendDate : null,
+        options.status === "SHIPPED",
+      ],
+    );
+    await client.query(`INSERT INTO "TeamMember" (id, "teamId", "userId", "isOwner", "joinedAt") VALUES ($1, $2, $3, true, ${UTC_NOW})`, [
+      newId(),
+      team.teamId,
+      owner.id,
+    ]);
+    for (const [position, member] of others.entries()) {
+      const slotId = newId();
+      await client.query(`INSERT INTO "RoleSlot" (id, "ideaId", name, position) VALUES ($1, $2, $3, $4)`, [
+        slotId,
+        team.ideaId,
+        position === 0 ? "Frontend" : `Role ${position + 1}`,
+        position,
+      ]);
+      await client.query(
+        `INSERT INTO "TeamMember" (id, "teamId", "userId", "roleSlotId", "isOwner", "joinedAt")
+         VALUES ($1, $2, $3, $4, false, ${UTC_NOW})`,
+        [newId(), team.teamId, member.id, slotId],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  return team;
+}
+
+export async function seedDemo(pool: Pool, teamId: string, submittedById: string): Promise<string> {
+  const demoId = newId();
+  await pool.query(
+    `INSERT INTO "Demo" (id, "teamId", "liveUrl", "repoUrl", description, "submittedById", "createdAt", "updatedAt")
+     VALUES ($1, $2, 'https://live.example.com', 'https://github.com/example/weekend',
+       'A seeded demo for the integration specs, long enough to pass validation.', $3, ${UTC_NOW}, ${UTC_NOW})`,
+    [demoId, teamId, submittedById],
+  );
+  return demoId;
+}
+
+export async function seedConfirmation(
+  pool: Pool,
+  teamId: string,
+  confirmerId: string,
+  subjectId: string,
+  tookPart: boolean,
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO "ParticipationConfirmation" (id, "teamId", "confirmerId", "subjectId", "tookPart", "createdAt")
+     VALUES ($1, $2, $3, $4, $5, ${UTC_NOW})`,
+    [newId(), teamId, confirmerId, subjectId, tookPart],
+  );
+}
