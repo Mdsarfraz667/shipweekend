@@ -9,6 +9,12 @@ team sets a goal, builds Saturday and Sunday, publishes a demo in a public galle
 afterwards teammates confirm who took part. Those answers become a reliability score on
 each public profile.
 
+Signed-in developers with a completed profile also see, in plain sentences, how they fit
+each open role: which stack technologies and role skills they have or miss, their
+experience level next to the owner's, and how many daytime hours they share with the owner
+on that Saturday, summed up as a Strong, Good or Partial fit. Owners see the same reasons
+for each pending join request. Nothing is ranked or hidden by it.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.

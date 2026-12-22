@@ -2,7 +2,9 @@
 
 import { useActionState } from "react";
 import { Avatar } from "@/components/layout/avatar";
+import { FitSummary } from "@/components/matching/fit-summary";
 import { Badge, Button, EmptyState } from "@/components/ui";
+import type { MatchResult } from "@/lib/matching";
 import { acceptRequestAction, declineRequestAction, type DecisionState } from "@/server/actions/join-requests";
 import { formatDate } from "@/lib/format-date";
 
@@ -21,6 +23,8 @@ export type OwnerRequestListProps = {
   pending: OwnerRequestView[];
   /** Already decided requests (shown below, read-only). */
   decided?: OwnerRequestView[];
+  /** Why each pending requester fits the role they asked for, by request id (F-12). */
+  fits?: Record<string, MatchResult>;
 };
 
 const IDLE: DecisionState = { status: "idle" };
@@ -30,7 +34,7 @@ function displayName(requester: OwnerRequestView["requester"]): string {
 }
 
 /** Owner view: pending join requests with Accept / Decline, then decided ones. */
-export function OwnerRequestList({ ideaId, pending, decided = [] }: OwnerRequestListProps) {
+export function OwnerRequestList({ ideaId, pending, decided = [], fits = {} }: OwnerRequestListProps) {
   return (
     <section aria-labelledby="join-requests-title" className="space-y-4">
       <h2 id="join-requests-title" className="text-lg font-bold">
@@ -41,7 +45,7 @@ export function OwnerRequestList({ ideaId, pending, decided = [] }: OwnerRequest
       ) : (
         <ul className="space-y-3">
           {pending.map((request) => (
-            <PendingRequest key={request.id} ideaId={ideaId} request={request} />
+            <PendingRequest key={request.id} ideaId={ideaId} request={request} fit={fits[request.id] ?? null} />
           ))}
         </ul>
       )}
@@ -66,7 +70,15 @@ export function OwnerRequestList({ ideaId, pending, decided = [] }: OwnerRequest
   );
 }
 
-function PendingRequest({ ideaId, request }: { ideaId: string; request: OwnerRequestView }) {
+function PendingRequest({
+  ideaId,
+  request,
+  fit,
+}: {
+  ideaId: string;
+  request: OwnerRequestView;
+  fit: MatchResult | null;
+}) {
   const [acceptState, accept, accepting] = useActionState(acceptRequestAction.bind(null, request.id, ideaId), IDLE);
   const [declineState, decline, declining] = useActionState(declineRequestAction.bind(null, request.id, ideaId), IDLE);
   const busy = accepting || declining;
@@ -89,6 +101,11 @@ function PendingRequest({ ideaId, request }: { ideaId: string; request: OwnerReq
             wants <strong className="text-ink">{request.role.name}</strong> · {formatDate(request.createdAt)}
           </p>
           {request.message ? <p className="mt-2 whitespace-pre-line break-words">{request.message}</p> : null}
+          {fit ? (
+            <div className="mt-3">
+              <FitSummary fit={fit} testId="requester-fit" />
+            </div>
+          ) : null}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">

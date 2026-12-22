@@ -58,7 +58,8 @@ Matching never changes who may request or accept: the gate and team rules are un
   page, requester fit for the owner, the "complete your profile" line, nothing for a
   signed-out visitor; axe on the changed pages; no overflow at 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built as specified: pure matcher `src/lib/matching.ts` with rules in `src/config/matching.ts`,
+fit on browse cards, per open role on the idea page and per pending requester for the owner (decision D-020).
 
 ## F-13 In-app notifications (tag `v1.2-notifications`)
 
