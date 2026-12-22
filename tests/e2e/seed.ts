@@ -147,3 +147,15 @@ export async function seedConfirmation(
     [newId(), teamId, confirmerId, subjectId, tookPart],
   );
 }
+
+/** Adds an open (unfilled) role slot to a seeded idea. Returns the slot id. */
+export async function seedRoleSlot(pool: Pool, ideaId: string, name: string, position: number): Promise<string> {
+  const slotId = newId();
+  await pool.query(`INSERT INTO "RoleSlot" (id, "ideaId", name, position) VALUES ($1, $2, $3, $4)`, [
+    slotId,
+    ideaId,
+    name,
+    position,
+  ]);
+  return slotId;
+}

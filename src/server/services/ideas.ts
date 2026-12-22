@@ -150,13 +150,21 @@ export async function updateIdea(
   });
 }
 
-/** Closes an idea: owner only, team still FORMING. Closed ideas leave browse and take no requests. */
+/**
+ * Closes an idea: owner only, team still FORMING. Closed ideas leave browse and take no requests.
+ * Pending join requests are declined in the same transaction, under the Team row lock that
+ * accept/decline also take, so no request is left waiting on an idea that can never accept it
+ * and no accept can slip in between the close and the declines (docs/notes/11b-integration.md).
+ */
 export async function closeIdea(actorId: string, ideaId: string, deps: Deps): Promise<Result<{ id: string }>> {
-  void deps; // part of the service contract (clock); closing needs no time rule today
   return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
     const loaded = await loadForOwnerChange(tx, actorId, ideaId);
     if (!loaded.ok) return loaded;
     await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
+    await tx.joinRequest.updateMany({
+      where: { ideaId, status: "PENDING" },
+      data: { status: "DECLINED", decidedAt: deps.now() },
+    });
     return ok({ id: ideaId });
   });
 }
