@@ -452,6 +452,73 @@ are the last line of defence.**
    instead of guessing from its name, and include Sunday for people who are available on
    Sunday only.
 
+## 13. In-app notifications (F-13)
+
+**Decisions**
+- **One table, one migration.** `Notification` (userId, type enum, ideaId?, teamId?,
+  actorId?, createdAt, readAt?) with index (userId, readAt, createdAt), migration
+  `20261222215835_notifications`. Recipient, idea and team cascade; the actor is `SET NULL`.
+- **Written in the event's transaction.** Each service calls `notify(tx, rows)`
+  (`src/server/services/notifications.ts`) with its own transaction client after its writes:
+  `requestToJoin` (owner), `acceptRequest` (requester, plus every auto-declined competitor),
+  `declineRequest`, `closeIdea` and `startTeam` (every declined requester), `startTeam`
+  (members except the owner), first `submitDemo` (members except the submitter). `notify`
+  drops a row whose recipient is the actor. The three auto-decline paths share
+  `declinePendingRequests` in `src/server/services/join-requests.ts`, which declines exactly
+  the ids it read, under the Team lock, and notifies them.
+- **Rendered at read time.** `src/server/queries/notifications.ts` turns type + idea title +
+  actor name into a sentence ("Ada accepted your request to join “Snack tracker”. You are on
+  the team."). A deleted actor reads "Someone …". Only public fields are selected.
+- **Session-scoped reads and writes.** Count, list and mark-read take the user id from the
+  session. Mark-read is `updateMany({ id, userId: actorId, readAt: null })`; another user's
+  id returns NOT_FOUND and changes nothing. Mark all is the same without `id`.
+- **UI.** Header bell (server-rendered count, sr-only "Notifications, 3 unread", badge "9+"
+  above 9, 44 px target, not shown when signed out). `/notifications`: h1, `<ul>` with an
+  "Unread" text badge plus a left accent border, `formatTimestamp`, per-row "Mark as read"
+  and "Mark all as read" as `useActionState` forms (work before hydration), pagination of
+  20, an empty state, `loading.tsx`, `error.tsx`. After "Mark as read" focus moves to the
+  row's link (the button is gone); after "Mark all" to the h1, with a status message.
+  Protected like `/settings/profile`: `src/proxy.ts` plus `requireUser()` with callbackUrl.
+
+**Rejected**
+- *Writing after commit / an outbox table with a worker:* after-commit loses the row if
+  the process dies between the two writes; an outbox needs a worker, retries and
+  idempotency for what is one INSERT that can simply join the transaction. An outbox earns
+  its keep when delivery leaves the database (email, push), which F-13 does not do.
+- *Storing the rendered text:* goes stale when an idea or user is renamed and copies
+  user-written text into another table.
+- *Polling or websockets for a live count:* the spec says page load only; polling costs a
+  query per open tab every few seconds; websockets need a long-lived server process that a
+  serverless deployment does not give.
+- *Email:* a new secret, an outside service, bounce handling and unsubscribe rules.
+- *Returning FORBIDDEN for another user's notification:* tells the caller the id exists.
+
+**Questions**
+1. *How do you guarantee a notification exists exactly when the event happened?* It is an
+   INSERT in the same transaction: both commit or neither. Refused actions return before
+   any write. The integration tests assert the count is unchanged for a non-owner accept,
+   a request to a closed idea, a start without a goal, a non-member's demo and invalid
+   input.
+2. *Does it change the race behaviour of accept?* No. The INSERT happens under the Team
+   lock that already serialises accepts. The race test now also checks that N accepts
+   produce exactly one "accepted" row per member added and one "declined" row per declined
+   request (20 iterations × 20 runs of `scripts/race-loop.sh`).
+3. *Why can't a user mark someone else's notification?* The id comes from the form, but
+   the user id comes from the session and is part of the `WHERE`. Zero rows updated plus "not
+   yours" gives NOT_FOUND, identical to a missing id.
+4. *What does the reader see if the actor deleted their account?* "Someone asked to join
+   “…”." (`actorId` is set to NULL by the foreign key). If the idea is deleted the
+   notification goes with it (cascade).
+5. *How would you add email later?* Then an outbox makes sense: the transaction writes the
+   notification, a worker sends mail for new rows and records delivery. The in-app row stays
+   the source of truth.
+6. *Why does the bell not update while I sit on a page?* By design for this version: the
+   count is read on every page load and after mark-read (the actions revalidate from the
+   root layout). Live updates are a later feature.
+7. *What about the index?* `(userId, readAt, createdAt)` serves the unread count
+   (`userId = ? AND readAt IS NULL`) and the list (`userId = ?` ordered by `createdAt`) for
+   one user. No index on `actorId`/`ideaId`/`teamId`: cascades scan, acceptable at this size.
+
 ## What I would do next
 
 1. Do the real GitHub sign-in (B-001) and push to GitHub so CI runs once.
@@ -463,7 +530,8 @@ are the last line of defence.**
    with `EXPLAIN` on realistic data.
 5. Real 404 status codes for unknown teams, demos and profiles (move the loading
    boundaries).
-6. Notifications for join requests and a weekend countdown (owner's backlog).
+6. A weekend countdown (owner's backlog). In-app notifications are done (§13); email or
+   live updates for them are not.
 7. Make `closeIdea` use the same `lockTeam` helper and transaction settings as accept and
    start (it locks the same row, but without the 5-second `lock_timeout`).
 
@@ -484,6 +552,58 @@ are the last line of defence.**
   `pg_stat_activity` too early). Fixed on `main` (`b1a1a39`: it now waits until it sees a
   backend waiting on the `FOR UPDATE` lock); only a handful of runs have been observed
   since, not a long soak.
+
+## 14. Owner dashboard (F-14)
+
+**Decisions**
+- **One server-rendered page over existing data.** `/dashboard` is a server component that
+  calls `getDashboard(session user id, deps)`. No schema change, no new write path.
+- **Every query filtered by the session user id.** The id never comes from the URL or the
+  client, so there is nothing to tamper with; only public fields of other users are
+  selected. An integration test serialises the result and checks it has no email, gate
+  field or chat link.
+- **Same words as the other pages.** Idea state comes from `ideaAvailability`, team stage
+  from `teamDisplayStatus`, so "Open", "Team full", "Building", "Weekend over" match the
+  idea and team pages by construction.
+- **Next step is a pure function.** `nextStep(team, deps)` in `src/lib/next-step.ts` maps
+  (status, goal set, demo in, owner or member, unanswered confirmations, `deps.now()`) to
+  one sentence and an optional link to the right heading on the team page. Unit tests
+  cover every case and 1 ms either side of Monday 00:00 UTC.
+- **No N+1.** Filtered `_count` (pending requests, open slots, the viewer's own
+  confirmations), one `groupBy` for tasks done, and one batched fit query for all pending
+  requests. The query count is fixed whatever the list sizes.
+- **Caps, not pagination.** Newest 50 ideas and teams, oldest 100 pending requests (a
+  queue), newest 50 own requests, with "and N more". Constants in `src/config/dashboard.ts`.
+- **Accept and Decline reuse the existing server actions.** The buttons were extracted
+  into `RequestDecision` and used on both pages; the actions also revalidate `/dashboard`.
+  After a decision the item leaves the list and focus moves to a status line that says
+  what happened, so keyboard and screen-reader users are not dropped.
+
+**Alternatives rejected**
+- *A separate dashboard API (route handler) fetched from the client.* Another endpoint to
+  secure, a loading spinner and a request waterfall for data the server can render
+  directly, and JSON that could leak more fields than the page needs.
+- *Client-side fetching with a cache library.* Nothing on the page updates live; server
+  actions plus `revalidatePath` already refresh it after a decision.
+- *Duplicating accept/decline in a dashboard action.* The team row lock, the 4-member
+  check and the slot rules would live in two places and drift.
+- *Calling `getRequesterFits` once per idea.* One query per idea; the batched
+  `getPendingRequesterFits` does the same in one.
+
+**Likely interview questions**
+1. *How do you stop someone seeing another owner's requests?* The page passes the session
+   user id; the query filters `idea.ownerId = viewer`. There is no id in the URL. The
+   accept/decline actions re-check ownership in the service anyway.
+2. *Why is the next step not stored?* It depends on the clock (Monday 00:00 UTC) and on
+   other rows; deriving it is cheaper than keeping it in sync and is easy to unit test.
+3. *What happens if two owners' tabs accept at once?* Exactly what happens on the idea
+   page: the same action and service, the same `FOR UPDATE` lock and CHECK constraint.
+4. *What if a user has 500 ideas?* They see the newest 50 and "and 450 more"; the counts
+   are exact. Pagination is the next step if that ever happens.
+5. *How is it tested?* Unit (next step, boundary), integration on real PostgreSQL (only the
+   viewer's rows, decided requests excluded, counts, caps, empty user, no private fields)
+   and Playwright on desktop and phone (accept and decline from the dashboard, member's
+   next step, empty states, signed-out redirect, header link, axe, 320 px).
 
 ## 15. Idea search and weekend countdown (F-15)
 

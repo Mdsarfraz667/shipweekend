@@ -9,9 +9,11 @@ const SESSION_COOKIE_PREFIXES = ["authjs.session-token", "__Secure-authjs.sessio
 export function isProtectedPath(pathname: string): boolean {
   return (
     pathname === "/onboarding" ||
+    pathname === "/notifications" ||
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
     pathname === "/ideas/new" ||
+    pathname === "/dashboard" ||
     /^\/ideas\/[^/]+\/edit$/.test(pathname)
   );
 }

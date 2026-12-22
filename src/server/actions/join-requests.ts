@@ -39,6 +39,15 @@ function revalidateIdea(ideaId: string): void {
   if (path) revalidatePath(path);
 }
 
+/** The owner dashboard lists pending requests and member counts (F-14). */
+const DASHBOARD_PATH = "/dashboard";
+
+/** Accept/decline change both the idea page and the dashboard, whichever one the owner used. */
+function revalidateDecision(ideaId: string): void {
+  revalidateIdea(ideaId);
+  revalidatePath(DASHBOARD_PATH);
+}
+
 /** Runs a service call; unexpected errors are logged server-side and shown as a generic message. */
 async function run<T>(label: string, call: () => Promise<Result<T>>): Promise<Result<T>> {
   try {
@@ -74,6 +83,7 @@ export async function requestToJoinAction(
     };
   }
   revalidateIdea(result.data.ideaId);
+  revalidatePath(DASHBOARD_PATH);
   return { status: "success", message: "Request sent. The owner will review it." };
 }
 
@@ -85,10 +95,10 @@ export async function acceptRequestAction(
   const result = await run("acceptRequest", () => acceptRequest(user.id, requestId, getDeps()));
   if (!result.ok) {
     // The list is stale (e.g. the role was just filled): refresh it behind the message.
-    revalidateIdea(ideaId);
+    revalidateDecision(ideaId);
     return { status: "error", message: result.error.message };
   }
-  revalidateIdea(result.data.ideaId);
+  revalidateDecision(result.data.ideaId);
   revalidatePath(`/teams/${result.data.teamId}`);
   return { status: "success", message: "Request accepted." };
 }
@@ -100,9 +110,9 @@ export async function declineRequestAction(
   const user = await requireUser(ideaPath(ideaId) ?? "/ideas");
   const result = await run("declineRequest", () => declineRequest(user.id, requestId, getDeps()));
   if (!result.ok) {
-    revalidateIdea(ideaId);
+    revalidateDecision(ideaId);
     return { status: "error", message: result.error.message };
   }
-  revalidateIdea(result.data.ideaId);
+  revalidateDecision(result.data.ideaId);
   return { status: "success", message: "Request declined." };
 }

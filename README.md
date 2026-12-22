@@ -15,6 +15,12 @@ experience level next to the owner's, and how many daytime hours they share with
 on that Saturday, summed up as a Strong, Good or Partial fit. Owners see the same reasons
 for each pending join request. Nothing is ranked or hidden by it.
 
+A bell in the header shows how many notifications are unread, and `/notifications` lists
+them newest first: a request to join your idea, the answer to your request (also when the
+idea is closed or the team starts without you), your team starting, and a teammate
+submitting the demo. Each links to the idea or team page; you mark them read one by one or
+all at once. In-app only: no email, no polling.
+
 On `/ideas`, a Search field finds ideas by words in the title, the problem text or the
 stack tags (every word must match, case-insensitive); it is kept in the URL as `q` and
 combines with the skill, role and date filters and with pagination. Idea cards, the idea
@@ -138,13 +144,14 @@ show reliability scores). Dates are computed from the current time, so open idea
 always on an upcoming Saturday.
 
 It is idempotent: it deletes every `seed-` user (cascading to their ideas and teams) and
-recreates the same rows with the same ids.
+recreates the same rows with the same ids. It also adds notifications that match the seeded
+requests, accepts, starts and demos (events from the last day are unread).
 
 Usernames to try with the test sign-in (pick the matching gate option):
 
 | Username | Gate option | What you see |
 |---|---|---|
-| `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline |
+| `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline; 3 unread notifications |
 | `seed-dan` | Passes | Owner of a forming team with a goal, ready to start |
 | `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form) |
 | `seed-finn` | Passes | Shipped demo in the gallery, reliability score on `/u/seed-finn` |
@@ -205,6 +212,9 @@ Where the rules live:
   write. `src/proxy.ts` and hidden forms are conveniences, not security boundaries.
 - **The GitHub gate**: `requireEligibleDeveloper` (`src/server/gate/require.ts`) is called
   by the `createIdea` and `requestToJoin` services.
+- **Notifications**: written by the services with their transaction client
+  (`src/server/services/notifications.ts`), read by `src/server/queries/notifications.ts`.
+  Table `Notification` (userId, type, ideaId?, teamId?, actorId?, createdAt, readAt?).
 - **Last line of defence**: the database. `unique(roleSlotId)`, `unique(teamId, userId)`,
   `unique(ideaId, userId)` on join requests, `unique(teamId, confirmerId, subjectId)`,
   `CHECK (memberCount BETWEEN 1 AND 4)`, `CHECK (confirmerId <> subjectId)`.
@@ -216,11 +226,11 @@ Where the rules live:
 ```
 prisma/
   schema.prisma          database schema (CHECK constraints are in the migration SQL)
-  migrations/            one migration: the whole schema (D-004)
+  migrations/            the v1-core schema (D-004) + notifications (D-021)
   seed.ts, seed/         development seed (guard, data, run)
 scripts/race-loop.sh     runs the race test 20 times
 src/
-  app/                   routes: /, /signin, /onboarding, /settings/profile, /u/[username],
+  app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /u/[username],
                          /ideas, /ideas/new, /ideas/[id], /ideas/[id]/edit, /teams/[id],
                          /demos, /demos/[id], /dev/gate-preview (test sign-in only), /api/auth
   auth.ts                Auth.js config (GitHub + test sign-in, JWT sessions)
@@ -259,7 +269,8 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | ORM | Prisma 7.10 with `@prisma/adapter-pg` | Prisma 6 (older major); Prisma 8 RC | Newest stable release. The adapter uses a normal `pg.Pool`, and SQLSTATE codes are available on errors for the conflict translation. Cost: the client is ESM-only and generated into `src/generated`, so Playwright uses plain `pg` for test data. (D-003) |
 | Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |
 | Browse filters | Search text (`q`), filters (`skill`, `role`, `from`, `to`) and page number in the URL, plain GET form (`next/form`), offset pagination; `q` is `ILIKE` with escaped wildcards on title and problem plus an exact match on the lower-cased stack tags, inside the same `where` as the filters | Client state + fetch; cursor pagination; full-text `tsvector` + GIN or a trigram index for `q` (needs a migration) | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway; list, count and pages share one `where`, so they cannot disagree. (D-023) |
-| Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) |
+| Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) Notifications (F-13) later added the second migration (D-021). |
+| Notifications | `Notification` row inserted by `notify(tx, rows)` inside the event's transaction; sentence built at read time; count read on page load | After-commit writes or an outbox + worker; storing rendered text; polling/websockets; email | A notification exists exactly when its event committed, with no worker or retry. Text never goes stale and copies no user text. Cost: the bell only updates on navigation. (D-021) |
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
 
 All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
@@ -285,3 +296,16 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   webhooks and live team updates are planned after v1-core (`docs/FEATURES.md`).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
+
+## Owner dashboard (F-14)
+
+Signed-in users get a private page, **My weekend** (`/dashboard`, "Dashboard" in the
+header), that answers "what needs me now": pending join requests across all their ideas
+(oldest first, with the requester's fit and Accept / Decline right there, using the same
+server actions as the idea page), their ideas with the same state word as the idea badge,
+members "2 of 4" and pending count, their teams with stage, goal, tasks done, demo and one
+plain next-step sentence ("Set the goal", "Submit the demo before Monday 00:00 UTC",
+"Confirm who took part"), and their own requests still waiting. Lists are capped
+(`src/config/dashboard.ts`) with "and N more". Data: `src/server/queries/dashboard.ts`
+(filtered by the session user id); next step: `src/lib/next-step.ts` (pure, injected
+clock). See `docs/DECISIONS.md` D-022.

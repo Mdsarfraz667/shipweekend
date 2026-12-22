@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type AppError, type Result } from "@/server/result";
+import { declinedRows, notify } from "@/server/services/notifications";
 
 /*
  * Join requests and the 4-member limit (docs/PLAN.md §4, §6; docs/notes/06-join.md).
@@ -18,6 +19,7 @@ import { err, fromZodError, ok, type AppError, type Result } from "@/server/resu
  *   Team        CHECK memberCount 1..4   → never a 5th member
  * acceptRequest/declineRequest take a row lock on the Team (SELECT … FOR UPDATE) so all
  * decisions for one team run one at a time.
+ * Each event writes its notifications (F-13) in the same transaction via notify().
  */
 
 // ---------------------------------------------------------------------------
@@ -209,7 +211,7 @@ async function createRequestUnderLock(
   const { teamId, ideaId, roleSlotId, actorId, message, now } = args;
   const team = await lockTeam(tx, teamId);
   if (!team) return err("NOT_FOUND", "That idea does not exist.");
-  const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true } });
+  const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true, ownerId: true } });
   if (!idea) return err("NOT_FOUND", "That idea does not exist.");
   if (idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
   if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
@@ -229,6 +231,7 @@ async function createRequestUnderLock(
     data: { ideaId, roleSlotId, userId: actorId, message, createdAt: now },
     select: { id: true },
   });
+  await notify(tx, [{ userId: idea.ownerId, type: "JOIN_REQUEST_RECEIVED", actorId, ideaId }], now);
   return ok({ requestId: created.id, ideaId });
 }
 
@@ -284,6 +287,29 @@ async function readRequestUnderLock(tx: Tx, requestId: string) {
       roleSlot: { select: { ideaId: true, member: { select: { id: true } } } },
     },
   });
+}
+
+/**
+ * Declines the pending requests matching `where` and tells each requester, in the caller's
+ * transaction. Callers hold the Team row lock (requestToJoin takes it too), so the rows read
+ * here are exactly the rows declined. Used by accept (competitors), closeIdea and startTeam.
+ */
+export async function declinePendingRequests(
+  tx: Tx,
+  where: Prisma.JoinRequestWhereInput,
+  context: { actorId: string; ideaId: string; now: Date },
+): Promise<number> {
+  const pending = await tx.joinRequest.findMany({ where: { ...where, status: "PENDING" }, select: { id: true, userId: true } });
+  if (pending.length === 0) return 0;
+  const declined = await tx.joinRequest.updateMany({
+    where: { id: { in: pending.map((request) => request.id) }, status: "PENDING" },
+    data: { status: "DECLINED", decidedAt: context.now },
+  });
+  if (declined.count !== pending.length) {
+    throw new JoinAbort({ code: "CONFLICT", message: MESSAGES.busy });
+  }
+  await notify(tx, declinedRows(pending, context), context.now);
+  return declined.count;
 }
 
 export type AcceptRequestData = {
@@ -375,15 +401,21 @@ async function acceptUnderLock(
   if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
 
   const teamFull = updated.memberCount >= JOIN_LIMITS.maxTeamSize;
-  await tx.joinRequest.updateMany({
-    where: {
+  await declinePendingRequests(
+    tx,
+    {
       ideaId: request.ideaId,
       status: "PENDING",
       id: { not: requestId },
       ...(teamFull ? {} : { roleSlotId: request.roleSlotId }),
     },
-    data: { status: "DECLINED", decidedAt: now },
-  });
+    { actorId, ideaId: request.ideaId, now },
+  );
+  await notify(
+    tx,
+    [{ userId: request.userId, type: "JOIN_REQUEST_ACCEPTED", actorId, ideaId: request.ideaId, teamId }],
+    now,
+  );
 
   return ok({
     requestId,
@@ -428,6 +460,7 @@ export async function declineRequest(
         data: { status: "DECLINED", decidedAt: now },
       });
       if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
+      await notify(tx, declinedRows([request], { actorId, ideaId: request.ideaId }), now);
       return ok({ requestId: id, ideaId: request.ideaId });
     }, TEAM_LOCK_TX_OPTIONS);
   } catch (error) {

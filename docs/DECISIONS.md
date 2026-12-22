@@ -197,6 +197,69 @@ the idea takes requests (OPEN and FORMING), and incomplete profiles are sent to
 Rejected: a weighted numeric score, ranking or filtering the list by fit, and embedding or
 LLM matching (see docs/INTERVIEW_NOTES.md §12).
 
+## D-021 Notifications are written in the event's transaction and rendered at read time
+
+F-13 adds one table, `Notification` (userId, type enum, ideaId?, teamId?, actorId?,
+createdAt, readAt?), index (userId, readAt, createdAt), migration
+`20261222215835_notifications`. Recipient, idea and team cascade on delete; the actor is
+`SET NULL`, so a deleted account leaves "Someone asked to join …".
+- **Same transaction.** `requestToJoin`, `acceptRequest`, `declineRequest`, `closeIdea`,
+  `startTeam` and the first `submitDemo` call `notify(tx, rows)`
+  (`src/server/services/notifications.ts`) with their own transaction client, after their
+  writes. A refused action returns before writing anything, and a failed one rolls the
+  notification back with the event. `notify` drops rows addressed to their own actor.
+- **One decline path.** Auto-declines on accept, close and start all go through
+  `declinePendingRequests(tx, where, …)` in `src/server/services/join-requests.ts`: it reads
+  the pending rows, declines exactly those ids and notifies their requesters. Callers hold
+  the Team row lock (which `requestToJoin` also takes), so the set cannot change in between.
+  Lock order, permission rules and error results are unchanged.
+- **Text at read time.** `src/server/queries/notifications.ts` builds the sentence from
+  type + idea title + actor name/username (public fields only). Nothing user-written is
+  copied, so a renamed idea or user never leaves a stale sentence.
+- **Links.** Request received / declined → `/ideas/<id>`; accepted, team started and demo
+  submitted → `/teams/<id>` (an accepted requester is now a member, so the team page is
+  where they go next).
+- **Reading and marking** take the user id from the session. `markNotificationRead` is a
+  conditional `updateMany({ id, userId, readAt: null })`; when nothing changed and the row is
+  not the caller's, it returns NOT_FOUND (the same as a missing id). Already read is a no-op.
+- **Counts on page load only.** The header reads the unread count on each request; the
+  mark-read actions revalidate from the root layout so the bell updates at once.
+- **"First submit"** is the existing `team.status !== "SHIPPED"` branch of `submitDemo`
+  (the same branch that sets `shippedAt`), so edits never notify.
+Rejected: writing notifications after the commit or through an outbox table and worker
+(either loses or delays rows, and needs a retry process for one INSERT that can simply join
+the transaction); storing the rendered sentence (stale after renames, copies user text);
+polling or websockets for a live count (F-13 is explicitly page-load only); email (a new
+secret and outside service).
+Known gaps, left: no index on `actorId`/`ideaId`/`teamId` (cascades scan the table; fine at
+this size); no clean-up of old rows; the list is offset-paginated like the other lists.
+
+## D-022 The owner dashboard reads existing data and reuses the existing actions
+
+F-14 adds `/dashboard` ("My weekend") with no schema change. One query module,
+`src/server/queries/dashboard.ts`, takes the viewer id from the session (never from the
+URL) and filters every query by it; it selects only public fields of other users (name,
+username, avatar), never emails, gate data or chat links. It runs a fixed number of
+queries whatever the list sizes: filtered `_count` for pending requests and open slots,
+one `groupBy` for tasks done, and one batched `getPendingRequesterFits` (added to
+`src/server/queries/matching.ts`, same owner-worded fit as the idea page) instead of one
+`getRequesterFits` per idea. State words come from `ideaAvailability` and
+`teamDisplayStatus`, so the dashboard never disagrees with the idea and team pages. The
+next-step sentence is a pure function (`src/lib/next-step.ts`) of status, goal, demo,
+owner or member, unanswered confirmations and the injected clock. Caps (50 ideas, 50
+teams, 100 pending requests, 50 own requests) are named in `src/config/dashboard.ts`;
+above a cap the page says "and N more". Accept and Decline call the existing
+`acceptRequestAction` / `declineRequestAction` (the buttons moved into a shared
+`RequestDecision` component used by both pages); the actions now also revalidate
+`/dashboard`, and a sent join request revalidates it too. `/dashboard` is protected the
+same way as `/settings/profile` (proxy cookie check plus `requireUser`).
+Rejected: a separate dashboard API route with client-side fetching (a second permission
+surface and a loading waterfall for data the server already renders), and copying the
+accept/decline logic into a dashboard action (two places to keep the lock and gate rules
+in step).
+Known gaps: lists are capped rather than paginated; a decided request disappears from the
+dashboard instead of moving to a "decided" list (the idea page still shows it).
+
 ## D-023 Search is ILIKE inside `browseWhere`; the countdown is a pure server-side sentence
 
 F-15. **Search.** `q` is parsed with the other browse filters (`src/lib/ideas-filters.ts`):

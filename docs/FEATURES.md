@@ -106,7 +106,9 @@ a later feature).
   list, follows the link, marks as read and the count drops; requester sees "accepted";
   empty state; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built as specified: `Notification` table (migration `20261222215835_notifications`), rows written by
+`notify(tx, rows)` inside each event's transaction, header bell and `/notifications` with mark-read (decision D-021).
+Merged as db67e63, tagged `v1.2-notifications`. One migration.
 
 ## F-14 Owner dashboard (tag `v1.3-dashboard`)
 
@@ -148,7 +150,8 @@ the existing actions and revalidate the dashboard.
   dashboard, the member count changes; member sees the team and its next step;
   empty state for a fresh user; signed-out visit redirects to sign-in; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built on `feat/14-dashboard`: `/dashboard` ("My weekend") with pending requests (Accept/Decline via the
+existing actions, requester fit), my ideas, my teams with a next-step sentence, and my requests; see D-022.
 
 ## F-15 Idea search and weekend countdown (tag `v1.4-search-countdown`)
 
@@ -192,3 +195,54 @@ is correct at page load and cannot disagree with the server's rules.
 
 **Outcome.** Built: `q` search (ILIKE on title/problem, lower-cased tag match, words ANDed) inside `browseWhere`,
 and `src/lib/countdown.ts` sentences on cards, idea page and team page plus "Demo due in …"; no schema change (D-023).
+
+## F-16 GitHub webhook: repo activity on the team page (tag `v1.5-webhooks`)
+
+**What.** A route `POST /api/webhooks/github` that accepts GitHub webhook deliveries
+for a team's repository and shows them on the team page as "Repo activity": pushes
+("Ana pushed 3 commits to main: “Add clock screen”"), pull requests opened and merged,
+and the `ping` GitHub sends when the webhook is created. The owner's Links card gains a
+"Connect repo activity" block with the payload URL and the steps to add the webhook in
+the repository's settings.
+
+**Why.** The team page shows what people say they did (tasks, updates). Commits and
+merged pull requests show what actually happened, which is the proof-of-work the
+product is about, without anyone having to write an update.
+
+**Design and security.**
+
+- One secret for the whole app, `GITHUB_WEBHOOK_SECRET`, from the environment
+  (placeholder in `.env.example`, listed in docs/SETUP_FOR_HUMAN.md; never committed).
+  If it is not set the route answers 503 and stores nothing.
+- Every delivery is verified before anything is parsed: HMAC SHA-256 of the raw body
+  against `X-Hub-Signature-256`, compared in constant time. Missing or wrong signature
+  → 401. Body size is capped (1 MB → 413). Only `ping`, `push` and `pull_request` are
+  accepted; other events → 204 and nothing stored.
+- The payload is parsed with Zod; only a few fields are kept (event type, actor login,
+  branch, commit count, first commit message cut to 200 characters, pull request
+  number, title and action, URLs checked to be `https://github.com/...`).
+- A delivery is matched to a team by repository: the payload's `repository.html_url`,
+  normalised, must equal a team's `repoUrl`. No match → 202 and nothing stored, so a
+  valid signature alone cannot write into an arbitrary team.
+- Replays: `X-GitHub-Delivery` is stored with a unique constraint; a repeated delivery
+  → 200 and no second row.
+- One new table `RepoEvent` (teamId, deliveryId unique, type, actorLogin, summary
+  fields, url, occurredAt, createdAt), index (teamId, occurredAt). One migration.
+  The team page shows the newest 20; the list is public like the repository link.
+- The route never calls GitHub and never uses a user token. Tested with mocked payloads
+  only; a real delivery from GitHub has not been received (it needs a public URL).
+
+**How it is tested.**
+
+- Unit: signature check (valid, wrong secret, tampered body, missing header, wrong
+  prefix, different length), payload parsing for each event, repo URL normalisation.
+- Integration (real PostgreSQL, calling the route handler with mocked requests): valid
+  push and pull request deliveries create one row for the right team; bad signature →
+  401 and no row; unknown repository → 202 and no row; replayed delivery id → one row;
+  oversized body → 413; unsupported event → 204; no secret configured → 503; text from
+  the payload is stored as text and rendered escaped.
+- Playwright, desktop and phone: after a signed mocked delivery the team page shows the
+  activity line; empty state before; owner sees the connect instructions and a
+  non-member does not; axe; 320px.
+
+**Outcome.** (pending)
