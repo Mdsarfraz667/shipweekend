@@ -26,7 +26,8 @@ Code:
    succeed. *Rejected:* checking only in the page or the action — a hand-made POST to the
    action, or a gate result that changed after the page loaded, would slip through.
    The e2e test proves this: the form is loaded while the user passes, the gate result is
-   flipped to FAILED, and the submit is refused.
+   flipped to a fresh FAILED (the real guard trusts it without calling GitHub), the
+   submit is refused, and browsing by the submit's unique stack tag finds nothing.
 
 2. **Idea, role slots, team and owner membership are created in one transaction.**
    The team (FORMING, `memberCount` 1) and the owner's `TeamMember` row exist from the
@@ -58,7 +59,11 @@ page does not even confirm who owns what.
    in order; at most 4 rows read).
 5. `createIdea(userId, input, getDeps())`:
    - Zod validates with the current clock (`deps.now()`) → `VALIDATION` + field errors.
-   - `requireEligibleDeveloper` → `GATE_FAILED` / `GATE_ERROR`.
+   - `requireEligibleDeveloper` (feature 3, `src/server/gate/require.ts`): a fresh PASSED
+     passes and a fresh FAILED is `GATE_FAILED` without calling GitHub; UNCHECKED, ERROR or
+     a result older than 24 h runs one check through `deps.github` and answers ok /
+     `GATE_FAILED` / `GATE_ERROR`. Validation runs first, so invalid input never costs a
+     GitHub call.
    - `db.$transaction`: insert `Idea` (+ nested `RoleSlot` rows, positions 0..n-1), insert
      `Team`, insert owner `TeamMember`.
 6. Back in the action: on error, return `{ message, code, fieldErrors }`, which the form
@@ -74,7 +79,7 @@ page does not even confirm who owns what.
 | Signed in | `requireUser()` in every action and on `/ideas/new`, `/ideas/[id]/edit`; the proxy is only an early redirect | Calling the action without a cookie → redirect to sign-in, nothing written. |
 | Gate passed | `createIdea` (service) | POSTing the action directly, or keeping an old form open after failing the gate → the service re-checks on every submit. |
 | Owner only | `updateIdea` / `closeIdea` compare `idea.ownerId` with the session user id | Sending another idea's id to the bound action (it is visible in the page) → `FORBIDDEN`. There is no owner id in the input to forge. |
-| Team FORMING, idea OPEN | `loadForOwnerChange` inside the transaction, after `SELECT … FOR UPDATE` on the team row | Editing in a second tab after the team started → `RULE_VIOLATION`. The lock stops an edit racing a future "start team" / "accept". |
+| Team FORMING, idea OPEN | `loadForOwnerChange` inside the transaction, after `SELECT … FOR UPDATE` on the team row | Editing in a second tab after the team started → `RULE_VIOLATION`. The lock is taken before the checks, so an edit/close and feature 7's `startTeam` (a conditional `UPDATE … WHERE status = 'FORMING'` on the same row) are serialised: whichever commits second sees the other. An integration test holds the lock, starts the team, and proves `updateIdea` / `closeIdea` waited and then refused. |
 | Do not delete a filled or requested slot | `planRoleChanges` (service) | Removing the row from the HTML → the server sees the missing id and refuses with the role name. |
 | Role ids belong to this idea | `planRoleChanges` | Sending another idea's slot id to rename it → `VALIDATION`. |
 | Field limits | Zod schema in the service | Removing `maxLength` in dev tools → server rejects. Oversized role lists are cut to 4 rows before parsing, so they fail "at most 3" cheaply. |
@@ -82,13 +87,29 @@ page does not even confirm who owns what.
 A non-owner who sends invalid input to `updateIdea` gets `FORBIDDEN`, not field errors, so
 the response says nothing about the form.
 
+## The gate notice on `/ideas/new`
+
+The page calls the same guard only to choose what to show. The copy lives in
+`src/lib/ideas-gate-notice.ts` (unit-tested) and `GateNotice` renders it:
+
+| Guard answer | Notice | Action |
+|---|---|---|
+| `GATE_FAILED` | "Posting needs a more experienced GitHub account" + the requirements | "Go to profile settings" → `/settings/profile`, which shows each number and what is missing |
+| `GATE_ERROR` (or any other code) | "We could not check your GitHub account right now" — "not a pass or a fail and does not count against you" | "Try again" → `/ideas/new`; loading the page runs the check again |
+
+An error is never shown as a failure. e2e covers both (a `gh-error…` user makes the mock
+GitHub client fail).
+
 ## Five likely interview questions
 
 1. **Why check the gate in the service when the page already hides the form?**
    The page is presentation. Anyone can POST to a server action with curl, and the gate
    result can change between page load and submit. The only place that sees every write
-   is the service, so the rule lives there and has its own integration tests
-   (`GATE_FAILED`, `GATE_ERROR`, nothing written).
+   is the service, so the rule lives there and has its own integration tests through
+   `createIdea` with a fake GitHub client: fresh FAILED → `GATE_FAILED` with no GitHub
+   call; UNCHECKED/ERROR + GitHub erroring → `GATE_ERROR`; UNCHECKED/ERROR + stats below
+   the thresholds → `GATE_FAILED`; stale PASSED + now-failing stats → `GATE_FAILED`
+   (each time nothing written); UNCHECKED/ERROR + passing stats → idea created.
 
 2. **How do you stop the owner deleting a role that someone already holds?**
    Inside the update transaction I load every slot with its member and its join-request
@@ -120,3 +141,6 @@ the response says nothing about the form.
   them (they can no longer be created because the idea is CLOSED).
 - No "reopen" action — the plan does not ask for one.
 - Editing does not re-check the GitHub gate; the plan only requires ownership + FORMING.
+- Owner names on the idea page link to `/u/<username>`, which arrives with another
+  branch; until then that link 404s. The "View team page" link goes to `/teams/<team id>`
+  (feature 7) and is covered by e2e.

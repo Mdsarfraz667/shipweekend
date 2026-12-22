@@ -56,6 +56,11 @@ test("a passing user posts an idea and sees it on the detail page", async ({ pag
   await expect(page.getByRole("link", { name: "View team page" })).toHaveAttribute("href", /\/teams\//);
   await expect(page.getByRole("listitem").filter({ hasText: "Backend" })).toContainText("Open");
   await expect(page.getByRole("link", { name: "Edit" })).toBeVisible();
+
+  // The team page (feature 7) exists now: the link resolves to this idea's team.
+  await page.getByRole("link", { name: "View team page" }).click();
+  await expect(page).toHaveURL(/\/teams\/[^/]+$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Shared grocery list");
 });
 
 test("invalid input shows errors on the fields and keeps the values", async ({ page }) => {
@@ -84,14 +89,30 @@ test("a user who fails the gate sees an explanation, and a direct submit is refu
   await other.close();
 
   await formPage.getByRole("textbox", { name: "Problem", exact: true }).fill("This should never be saved because the gate now fails.");
-  await formPage.getByRole("textbox", { name: "Stack", exact: true }).fill("go");
+  const sneakyTag = uniqueTag("sneaky");
+  await formPage.getByRole("textbox", { name: "Stack", exact: true }).fill(sneakyTag);
   await formPage.getByRole("combobox", { name: "Weekend", exact: true }).selectOption({ index: 1 });
   await formPage.getByRole("textbox", { name: "Role 1", exact: true }).fill("Backend");
   await formPage.getByRole("button", { name: "Post idea" }).click();
 
   await expect(formPage.locator("#idea-form-message")).toContainText("does not meet the experience requirements");
   await expect(formPage).toHaveURL(/\/ideas\/new$/);
+  // The server refused the write: no idea with this unique tag exists.
+  await formPage.goto(`/ideas?skill=${sneakyTag}`);
+  await expect(formPage.getByText("No ideas match these filters")).toBeVisible();
   await context.close();
+});
+
+test("when GitHub cannot be checked, /ideas/new offers a retry instead of a failure", async ({ page }) => {
+  // Mock GitHub client errors for usernames starting with gh-error; UNCHECKED forces a check.
+  await signInAs(page, uniqueUsername("gh-error"), "UNCHECKED", { callbackUrl: "/ideas/new" });
+  await expect(page.getByRole("heading", { name: "We could not check your GitHub account right now" })).toBeVisible();
+  await expect(page.getByText("This is not a pass or a fail")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/ideas/new");
+  await expect(page.getByRole("heading", { name: "Posting needs a more experienced GitHub account" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Go to profile settings" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Post idea" })).toHaveCount(0);
+  await expectNoSeriousAxeViolations(page);
 });
 
 test("the owner edits and then closes the idea", async ({ page }) => {
