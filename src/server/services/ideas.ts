@@ -1,0 +1,162 @@
+import "server-only";
+import type { Prisma } from "@/generated/prisma/client";
+import { ideaInputSchema, type ParsedIdeaInput, type RoleInput } from "@/lib/ideas-schema";
+import { db } from "@/server/db";
+import type { Deps } from "@/server/deps";
+import { requireEligibleDeveloper } from "@/server/gate/require";
+import { err, fromZodError, ok, type Result } from "@/server/result";
+
+type Tx = Prisma.TransactionClient;
+
+function parseInput(input: unknown, deps: Deps): Result<ParsedIdeaInput> {
+  const parsed = ideaInputSchema(deps.now()).safeParse(input);
+  return parsed.success ? ok(parsed.data) : fromZodError(parsed.error);
+}
+
+/**
+ * Posts an idea (docs/PLAN.md §4). Validates, enforces the GitHub gate, then in one
+ * transaction creates Idea (OPEN) + RoleSlots + Team (FORMING, memberCount 1) + the
+ * owner's TeamMember (isOwner, no slot).
+ */
+export async function createIdea(actorId: string, input: unknown, deps: Deps): Promise<Result<{ id: string }>> {
+  const parsed = parseInput(input, deps);
+  if (!parsed.ok) return parsed;
+
+  const gate = await requireEligibleDeveloper(actorId, deps);
+  if (!gate.ok) return gate;
+
+  const data = parsed.data;
+  const id = await db.$transaction(async (tx) => {
+    const idea = await tx.idea.create({
+      data: {
+        ownerId: actorId,
+        title: data.title,
+        problem: data.problem,
+        stack: data.stack,
+        weekendDate: data.weekendDate,
+        status: "OPEN",
+        roleSlots: { create: data.roles.map((role, position) => ({ name: role.name, position })) },
+      },
+      select: { id: true },
+    });
+    const team = await tx.team.create({ data: { ideaId: idea.id, status: "FORMING", memberCount: 1 } });
+    await tx.teamMember.create({ data: { teamId: team.id, userId: actorId, isOwner: true } });
+    return idea.id;
+  });
+  return ok({ id });
+}
+
+type LockedIdea = {
+  id: string;
+  ownerId: string;
+  status: "OPEN" | "CLOSED";
+  team: { id: string; status: "FORMING" | "STARTED" | "SHIPPED" } | null;
+  roleSlots: Array<{ id: string; name: string; member: { id: string } | null; _count: { joinRequests: number } }>;
+};
+
+/**
+ * Loads the idea for an owner-only change, locking its Team row first so a
+ * concurrent accept/start (features 6–7, which lock the same row) cannot interleave.
+ */
+async function loadForOwnerChange(tx: Tx, actorId: string, ideaId: string): Promise<Result<LockedIdea>> {
+  await tx.$queryRaw`SELECT id FROM "Team" WHERE "ideaId" = ${ideaId} FOR UPDATE`;
+  const idea = await tx.idea.findUnique({
+    where: { id: ideaId },
+    select: {
+      id: true,
+      ownerId: true,
+      status: true,
+      team: { select: { id: true, status: true } },
+      roleSlots: {
+        orderBy: { position: "asc" },
+        select: { id: true, name: true, member: { select: { id: true } }, _count: { select: { joinRequests: true } } },
+      },
+    },
+  });
+  if (!idea) return err("NOT_FOUND", "This idea does not exist.");
+  if (idea.ownerId !== actorId) return err("FORBIDDEN", "Only the owner can change this idea.");
+  if (idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
+  if (!idea.team || idea.team.status !== "FORMING") {
+    return err("RULE_VIOLATION", "The team has already started, so the idea can no longer be changed.");
+  }
+  return ok(idea);
+}
+
+/** Checks the requested role list against the stored slots. */
+function planRoleChanges(existing: LockedIdea["roleSlots"], roles: RoleInput[]): Result<{ removedIds: string[] }> {
+  const existingIds = new Set(existing.map((slot) => slot.id));
+  const unknown = roles.find((role) => role.id !== undefined && !existingIds.has(role.id));
+  if (unknown) return err("VALIDATION", "A role in the form does not belong to this idea. Reload and try again.");
+
+  const keptIds = new Set(roles.flatMap((role) => (role.id ? [role.id] : [])));
+  if (keptIds.size !== roles.filter((role) => role.id).length) {
+    return err("VALIDATION", "The same role appears twice. Reload and try again.");
+  }
+  const removed = existing.filter((slot) => !keptIds.has(slot.id));
+  const blocked = removed.find((slot) => slot.member !== null || slot._count.joinRequests > 0);
+  if (blocked) {
+    const why = blocked.member ? "already has a member" : "has join requests";
+    return err("RULE_VIOLATION", `The role "${blocked.name}" ${why}, so it cannot be removed. You can rename it instead.`);
+  }
+  return ok({ removedIds: removed.map((slot) => slot.id) });
+}
+
+async function writeRoleSlots(tx: Tx, ideaId: string, roles: RoleInput[], removedIds: string[]): Promise<void> {
+  if (removedIds.length > 0) await tx.roleSlot.deleteMany({ where: { id: { in: removedIds }, ideaId } });
+  // unique(ideaId, position) is not deferrable: park kept slots on negative positions first.
+  const kept = roles.flatMap((role, position) => (role.id ? [{ id: role.id, name: role.name, position }] : []));
+  for (const slot of kept) {
+    await tx.roleSlot.update({ where: { id: slot.id }, data: { position: -1 - slot.position } });
+  }
+  for (const slot of kept) {
+    await tx.roleSlot.update({ where: { id: slot.id }, data: { position: slot.position, name: slot.name } });
+  }
+  const added = roles.flatMap((role, position) => (role.id ? [] : [{ ideaId, name: role.name, position }]));
+  if (added.length > 0) await tx.roleSlot.createMany({ data: added });
+}
+
+/**
+ * Edits an idea: owner only, idea OPEN, team FORMING. Role slots can be renamed,
+ * added or removed, but never a slot with a member or with join requests.
+ */
+export async function updateIdea(
+  actorId: string,
+  ideaId: string,
+  input: unknown,
+  deps: Deps,
+): Promise<Result<{ id: string }>> {
+  const parsed = parseInput(input, deps);
+  if (!parsed.ok) {
+    // Permission errors win over validation errors so a stranger learns nothing about the form.
+    const exists = await db.idea.findUnique({ where: { id: ideaId }, select: { ownerId: true } });
+    if (!exists) return err("NOT_FOUND", "This idea does not exist.");
+    if (exists.ownerId !== actorId) return err("FORBIDDEN", "Only the owner can change this idea.");
+    return parsed;
+  }
+  const data = parsed.data;
+
+  return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
+    const loaded = await loadForOwnerChange(tx, actorId, ideaId);
+    if (!loaded.ok) return loaded;
+    const plan = planRoleChanges(loaded.data.roleSlots, data.roles);
+    if (!plan.ok) return plan;
+
+    await writeRoleSlots(tx, ideaId, data.roles, plan.data.removedIds);
+    await tx.idea.update({
+      where: { id: ideaId },
+      data: { title: data.title, problem: data.problem, stack: data.stack, weekendDate: data.weekendDate },
+    });
+    return ok({ id: ideaId });
+  });
+}
+
+/** Closes an idea: owner only, team still FORMING. Closed ideas leave browse and take no requests. */
+export async function closeIdea(actorId: string, ideaId: string, deps: Deps): Promise<Result<{ id: string }>> {
+  void deps; // part of the service contract (clock); closing needs no time rule today
+  return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
+    const loaded = await loadForOwnerChange(tx, actorId, ideaId);
+    if (!loaded.ok) return loaded;
+    await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
+    return ok({ id: ideaId });
+  });
+}

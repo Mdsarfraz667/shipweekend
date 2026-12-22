@@ -1,0 +1,79 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { cache } from "react";
+import { IdeaStatusBadge } from "@/components/ideas/idea-status-badge";
+import { JoinSection } from "@/components/ideas/join-section";
+import { OwnerControls } from "@/components/ideas/owner-controls";
+import { RoleSlotList } from "@/components/ideas/role-slot-list";
+import { StackTags } from "@/components/ideas/stack-tags";
+import { TeamSummary } from "@/components/ideas/team-summary";
+import { formatWeekend } from "@/lib/ideas-form";
+import { getCurrentUser } from "@/server/auth/session";
+import { getIdeaDetail, isEditable } from "@/server/queries/ideas";
+
+const loadIdea = cache(getIdeaDetail);
+
+export async function generateMetadata({ params }: PageProps<"/ideas/[id]">): Promise<Metadata> {
+  const idea = await loadIdea((await params).id);
+  return { title: idea?.title ?? "Idea not found" };
+}
+
+export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
+  const { id } = await params;
+  const [idea, user] = await Promise.all([loadIdea(id), getCurrentUser()]);
+  if (!idea) notFound();
+
+  const isOwner = user?.id === idea.ownerId;
+  const ownerName = idea.owner.name ?? idea.owner.username ?? "Unknown";
+
+  return (
+    <article className="mx-auto max-w-3xl space-y-8" aria-labelledby="idea-title">
+      <header className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <IdeaStatusBadge status={idea.status} />
+          <p className="font-mono text-sm font-semibold text-ink-muted">
+            Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+          </p>
+        </div>
+        <h1 id="idea-title" className="text-2xl sm:text-3xl">
+          {idea.title}
+        </h1>
+        <p>
+          Posted by{" "}
+          {idea.owner.username ? (
+            <Link href={`/u/${encodeURIComponent(idea.owner.username)}`}>{ownerName}</Link>
+          ) : (
+            ownerName
+          )}
+        </p>
+      </header>
+
+      <section aria-labelledby="problem-title" className="space-y-2">
+        <h2 id="problem-title" className="text-lg">
+          The problem
+        </h2>
+        <p className="whitespace-pre-line">{idea.problem}</p>
+      </section>
+
+      <section aria-labelledby="stack-title" className="space-y-2">
+        <h2 id="stack-title" className="text-lg">
+          Stack
+        </h2>
+        <StackTags stack={idea.stack} />
+      </section>
+
+      <section aria-labelledby="roles-title" className="space-y-3">
+        <h2 id="roles-title" className="text-lg">
+          Roles
+        </h2>
+        <TeamSummary team={idea.team} />
+        <RoleSlotList slots={idea.roleSlots} />
+      </section>
+
+      <JoinSection ideaId={idea.id} />
+
+      {isOwner ? <OwnerControls ideaId={idea.id} editable={isEditable(idea)} /> : null}
+    </article>
+  );
+}

@@ -1,0 +1,37 @@
+import Link from "next/link";
+import { IDEA_EXCERPT_LENGTH, TEAM_MAX_MEMBERS } from "@/config/ideas";
+import { formatWeekend } from "@/lib/ideas-form";
+import type { IdeaCard as IdeaCardData } from "@/server/queries/ideas";
+import { StackTags } from "./stack-tags";
+
+export function excerpt(text: string, max: number = IDEA_EXCERPT_LENGTH): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** One idea in the browse list. The title links to the detail page. */
+export function IdeaCard({ idea }: { idea: IdeaCardData }) {
+  const titleId = `idea-${idea.id}-title`;
+  return (
+    <article aria-labelledby={titleId} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-surface p-5 shadow-card">
+      <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">
+        <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+      </p>
+      <h2 id={titleId} className="text-lg leading-snug">
+        <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">
+          {idea.title}
+        </Link>
+      </h2>
+      <p className="text-sm text-ink-muted">{excerpt(idea.problem)}</p>
+      <StackTags stack={idea.stack} label={`Stack for ${idea.title}`} />
+      <dl className="mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt className="font-semibold">Open roles</dt>
+        <dd>{idea.openRoles.length > 0 ? idea.openRoles.join(", ") : "None — team is full"}</dd>
+        <dt className="font-semibold">Team</dt>
+        <dd>
+          {idea.memberCount} of {TEAM_MAX_MEMBERS}
+        </dd>
+      </dl>
+    </article>
+  );
+}
