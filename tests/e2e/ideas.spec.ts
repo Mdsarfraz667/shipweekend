@@ -78,7 +78,7 @@ test("a user who fails the gate sees an explanation, and a direct submit is refu
   const failing = uniqueUsername("fail");
   await signInAs(page, failing, "FAILED", { callbackUrl: "/ideas/new" });
   await expect(page.getByRole("heading", { name: "Posting needs a more experienced GitHub account" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Go to profile settings" })).toHaveAttribute("href", "/settings/profile");
+  await expect(page.getByRole("link", { name: "Go to profile settings" })).toHaveAttribute("href", "/settings/profile#github-check");
   await expect(page.getByRole("button", { name: "Post idea" })).toHaveCount(0);
 
   // The form was loaded while the user passed; the gate result changes before submit.
@@ -210,4 +210,17 @@ test("an unknown idea id shows a not-found heading that matches the title, with 
   await expect(page.getByRole("heading", { level: 1, name: "We could not find that idea" })).toBeVisible();
   await expect(page).toHaveTitle(/Idea not found/);
   await expect(page.getByRole("main").getByRole("link", { name: "Browse ideas" })).toHaveAttribute("href", "/ideas");
+});
+
+test("on a phone, a failing user follows the gate notice straight to their GitHub numbers", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInAs(page, uniqueUsername("failph"), "FAILED", { callbackUrl: "/ideas/new" });
+  await page.getByRole("link", { name: "Go to profile settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/profile#github-check$/);
+  const table = page.getByRole("table", { name: "Your GitHub numbers compared with the requirements" });
+  await expect(table).toBeInViewport();
+  // The panel sits above the profile form for users who have not passed.
+  const panelBox = await page.locator("#github-check").boundingBox();
+  const formBox = await page.getByRole("heading", { name: "Your developer profile" }).boundingBox();
+  expect(panelBox?.y ?? Infinity).toBeLessThan(formBox?.y ?? 0);
 });

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui";
-import { GATE_THRESHOLDS } from "@/config/gate";
+import { GATE_PANEL_ID, GATE_THRESHOLDS } from "@/config/gate";
 import { formatTimestamp } from "@/lib/format-date";
 import { getCurrentUser } from "@/server/auth/session";
 import { getGateView, type GateStatus, type GateView } from "@/server/gate/check";
@@ -93,7 +93,7 @@ export async function GatePanel() {
   if (!view) return null;
 
   return (
-    <section aria-labelledby="gate-panel-title" data-testid="gate-panel">
+    <section id={GATE_PANEL_ID} aria-labelledby="gate-panel-title" data-testid="gate-panel" className="scroll-mt-4">
       <Card>
         <h2 id="gate-panel-title" className="text-xl">
           GitHub experience check

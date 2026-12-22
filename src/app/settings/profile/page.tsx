@@ -7,6 +7,7 @@ import { ProfileForm } from "@/components/profile/profile-form";
 import { Card } from "@/components/ui";
 import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
+import { getGateView } from "@/server/gate/check";
 import { getEditableProfile } from "@/server/queries/profile";
 
 export const metadata: Metadata = { title: "Profile settings" };
@@ -17,6 +18,9 @@ export default async function ProfileSettingsPage() {
   if (!profile) redirect("/signin");
 
   const isComplete = profile.profileCompletedAt !== null;
+  // Users the gate refuses are sent here to see their numbers, so put the panel first for them.
+  const gate = await getGateView(user.id, new Date());
+  const gateFirst = gate?.status !== "PASSED";
   const publicPath = profile.username ? `/u/${encodeURIComponent(profile.username)}` : null;
 
   return (
@@ -40,6 +44,8 @@ export default async function ProfileSettingsPage() {
         </p>
       )}
 
+      {gateFirst ? <GateSlot /> : null}
+
       <section aria-labelledby="profile-form-heading">
         <Card className="space-y-4">
           <h2 id="profile-form-heading" className="text-xl">
@@ -54,7 +60,7 @@ export default async function ProfileSettingsPage() {
         </Card>
       </section>
 
-      <GateSlot />
+      {gateFirst ? null : <GateSlot />}
     </div>
   );
 }

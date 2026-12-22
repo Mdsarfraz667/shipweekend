@@ -122,9 +122,10 @@ export function ProfileForm({ initialValues, timeZones, intent, next, submitLabe
         <p id="skills-hint" className="text-sm text-ink-muted">
           Choose {PROFILE_LIMITS.skillsMin} to {PROFILE_LIMITS.skillsMax}.
         </p>
-        <div className="grid grid-cols-1 gap-x-4 min-[400px]:grid-cols-2 sm:grid-cols-3">
+        {/* Two columns on phones (down to 320px), three from sm; each row stays a 44px target. */}
+        <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-3 sm:gap-x-4">
           {SKILLS.map((skill) => (
-            <label key={skill} htmlFor={`skill-${skill}`} className="flex min-h-11 items-center gap-2">
+            <label key={skill} htmlFor={`skill-${skill}`} className="flex min-h-11 min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
               <input
                 id={`skill-${skill}`}
                 type="checkbox"
