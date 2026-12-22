@@ -31,6 +31,11 @@ export function weekendEnd(saturday: Date): Date {
   return addUtcDays(startOfUtcDay(saturday), 2);
 }
 
+/** True from Monday 00:00 UTC after the weekend that starts on `saturday`. */
+export function isWeekendOver(saturday: Date, now: Date): boolean {
+  return now.getTime() >= weekendEnd(saturday).getTime();
+}
+
 /** "YYYY-MM-DD" for a UTC date (the form used in URLs and <input type="date">). */
 export function toIsoDate(date: Date): string {
   return date.toISOString().slice(0, 10);

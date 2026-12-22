@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { DemoMembers, ExternalLink, StackTags, formatWeekend } from "@/components/demos/demo-parts";
+import { DemoMembers, ExternalLink, StackTags } from "@/components/demos/demo-parts";
+import { formatWeekendDate } from "@/lib/format-date";
 import { DemoScreenshot } from "@/components/demos/demo-screenshot";
 import { DEMO_META_DESCRIPTION_LENGTH, isAllowedDemoUrl, truncateText } from "@/config/demos";
 import { getDemoById } from "@/server/queries/demos";
@@ -37,7 +38,7 @@ export default async function DemoDetailPage({ params }: PageProps<"/demos/[id]"
 
       <header className="space-y-3">
         <p className="font-mono text-sm font-semibold uppercase tracking-widest text-accent-ink">
-          Weekend of {formatWeekend(demo.weekendDate)}
+          Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
         <h1 id="demo-title" className="text-3xl [overflow-wrap:anywhere] sm:text-4xl">
           {demo.title}

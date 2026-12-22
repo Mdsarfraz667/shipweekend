@@ -28,7 +28,9 @@ export async function testSignIn(
     gate: formData.get("gate"),
   });
   if (!parsed.success) {
-    return { message: "Please fix the highlighted fields.", fieldErrors: zodFieldErrors(parsed.error) };
+    // The field errors are shown next to the fields (and focused); a second, form-level
+    // message would only repeat them.
+    return { fieldErrors: zodFieldErrors(parsed.error) };
   }
 
   const redirectTo = postSignInTarget(formData);

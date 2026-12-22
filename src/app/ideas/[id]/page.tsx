@@ -8,8 +8,10 @@ import { OwnerControls } from "@/components/ideas/owner-controls";
 import { RoleSlotList } from "@/components/ideas/role-slot-list";
 import { StackTags } from "@/components/ideas/stack-tags";
 import { TeamSummary } from "@/components/ideas/team-summary";
-import { formatWeekend } from "@/lib/ideas-form";
+import { formatWeekendDate } from "@/lib/format-date";
+import { ideaAvailability } from "@/lib/idea-availability";
 import { getCurrentUser } from "@/server/auth/session";
+import { getDeps } from "@/server/deps";
 import { getIdeaDetail, isEditable } from "@/server/queries/ideas";
 
 const loadIdea = cache(getIdeaDetail);
@@ -26,14 +28,18 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
 
   const isOwner = user?.id === idea.ownerId;
   const ownerName = idea.owner.name ?? idea.owner.username ?? "Unknown";
+  const availability = ideaAvailability(
+    { ...idea, openSlots: idea.roleSlots.filter((slot) => slot.member === null).length },
+    getDeps().now(),
+  );
 
   return (
     <article className="mx-auto max-w-3xl space-y-8" aria-labelledby="idea-title">
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <IdeaStatusBadge status={idea.status} />
+          <IdeaStatusBadge availability={availability} />
           <p className="font-mono text-sm font-semibold text-ink-muted">
-            Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+            Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
           </p>
         </div>
         <h1 id="idea-title" className="text-2xl sm:text-3xl">
@@ -68,7 +74,7 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
           Roles
         </h2>
         <TeamSummary team={idea.team} />
-        <RoleSlotList slots={idea.roleSlots} />
+        <RoleSlotList slots={idea.roleSlots} acceptingRequests={availability === "OPEN"} />
       </section>
 
       <JoinSection ideaId={idea.id} />

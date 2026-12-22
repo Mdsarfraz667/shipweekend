@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { excerpt } from "@/components/ideas/idea-card";
 import { StackTags } from "@/components/ideas/stack-tags";
 import { TEAM_MAX_MEMBERS } from "@/config/ideas";
-import { formatWeekend } from "@/lib/ideas-form";
+import { formatWeekendDate } from "@/lib/format-date";
 import { EMPTY_FILTERS } from "@/lib/ideas-filters";
 import { getDeps } from "@/server/deps";
 import { listOpenIdeas, type IdeaCard } from "@/server/queries/ideas";
@@ -28,7 +28,7 @@ function OpenIdeaCard({ idea }: { idea: IdeaCard }) {
         className="flex h-full min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4 shadow-card"
       >
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
-          Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+          Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
         </p>
         <h3 id={titleId} className="text-base leading-snug [overflow-wrap:anywhere]">
           <Link href={`/ideas/${idea.id}`} className="text-ink">
@@ -65,8 +65,8 @@ function SectionShell({ children }: { children: ReactNode }) {
 
 /**
  * "Open ideas" strip on the landing page: the first OPEN_IDEAS_COUNT ideas of the
- * unfiltered browse list (open, weekend today or later, soonest first), from the same
- * query as /ideas. Empty and error states render in place; errors are logged on the server.
+ * unfiltered browse list (open idea, team still forming with an open role, weekend today
+ * or later, soonest first), from the same query as /ideas. Empty and error states render in place; errors are logged on the server.
  */
 export async function OpenIdeasSlot() {
   let ideas: IdeaCard[];

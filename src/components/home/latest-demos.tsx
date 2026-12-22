@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { DemoScreenshot, formatWeekend } from "@/components/demos";
+import { DemoScreenshot } from "@/components/demos";
+import { formatWeekendDate } from "@/lib/format-date";
 import { truncateText } from "@/config/demos";
 import { getDemoGallery, type DemoView } from "@/server/queries/demos";
 
@@ -21,7 +22,7 @@ function LatestDemoCard({ demo }: { demo: DemoView }) {
       >
         <DemoScreenshot src={demo.screenshotUrl} alt={`Screenshot of ${demo.title}`} />
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
-          Weekend of {formatWeekend(demo.weekendDate)}
+          Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
         <h3 id={titleId} className="text-base leading-snug [overflow-wrap:anywhere]">
           <Link href={`/demos/${demo.id}`} className="text-ink">

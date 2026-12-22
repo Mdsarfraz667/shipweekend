@@ -7,7 +7,7 @@ describe("gateNoticeContent", () => {
 
     expect(content).toBe(GATE_FAILED_CONTENT);
     expect(content.kind).toBe("failed");
-    expect(content.action).toEqual({ label: "Go to profile settings", href: "/settings/profile" });
+    expect(content.action).toEqual({ label: "Go to profile settings", href: "/settings/profile#github-check" });
     expect(content.explanation).toMatch(/your numbers/i);
   });
 

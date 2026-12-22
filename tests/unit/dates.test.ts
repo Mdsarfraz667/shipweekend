@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUtcDays, isSaturday, nextSaturday, parseIsoDate, startOfUtcDay, toIsoDate, weekendEnd } from "@/lib/dates";
+import { addUtcDays, isSaturday, isWeekendOver, nextSaturday, parseIsoDate, startOfUtcDay, toIsoDate, weekendEnd } from "@/lib/dates";
 
 const d = (iso: string) => new Date(iso);
 
@@ -25,6 +25,11 @@ describe("other helpers", () => {
   });
   it("weekendEnd is the Monday after", () => {
     expect(weekendEnd(d("2026-01-10T00:00:00Z")).toISOString()).toBe("2026-01-12T00:00:00.000Z");
+  });
+  it("isWeekendOver turns true exactly at Monday 00:00 UTC", () => {
+    const saturday = d("2026-01-10T00:00:00Z");
+    expect(isWeekendOver(saturday, d("2026-01-11T23:59:59.999Z"))).toBe(false);
+    expect(isWeekendOver(saturday, d("2026-01-12T00:00:00Z"))).toBe(true);
   });
   it("parseIsoDate accepts real dates only", () => {
     expect(parseIsoDate("2026-01-10")?.toISOString()).toBe("2026-01-10T00:00:00.000Z");

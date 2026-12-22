@@ -1,5 +1,12 @@
 import { Badge } from "@/components/ui";
+import { AVAILABILITY_LABEL, AVAILABILITY_TONE, type IdeaAvailability } from "@/lib/idea-availability";
 
-export function IdeaStatusBadge({ status }: { status: "OPEN" | "CLOSED" }) {
-  return status === "OPEN" ? <Badge tone="success">Open</Badge> : <Badge tone="neutral">Closed</Badge>;
+/** "Open" only while the idea takes join requests; otherwise the team's real state. */
+export function IdeaStatusBadge({ availability }: { availability: IdeaAvailability }) {
+  return (
+    <Badge tone={AVAILABILITY_TONE[availability]} data-testid="idea-status">
+      <span className="sr-only">Status: </span>
+      {AVAILABILITY_LABEL[availability]}
+    </Badge>
+  );
 }

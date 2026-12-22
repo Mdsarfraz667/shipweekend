@@ -13,6 +13,7 @@ import {
 import { JoinRequestForm } from "./join-request-form";
 import { JoinRequestStatus } from "./join-request-status";
 import { OwnerRequestList } from "./owner-request-list";
+import { GATE_PANEL_HREF } from "@/config/gate";
 
 export type JoinSectionProps = { ideaId: string };
 
@@ -105,7 +106,7 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
 function ProfileLink({ children }: { children: ReactNode }) {
   return (
     <p className="mt-2">
-      <Link href="/settings/profile" className="font-semibold text-accent-ink underline">
+      <Link href={GATE_PANEL_HREF} className="font-semibold text-accent-ink underline">
         {children}
       </Link>
     </p>

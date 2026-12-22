@@ -6,6 +6,7 @@ import { Field, SubmitButton, Textarea, useFocusFirstInvalid } from "@/component
 import { JOIN_LIMITS } from "@/config/join";
 import { requestToJoinAction, type JoinFormState } from "@/server/actions/join-requests";
 import { clearRequestSent, markRequestSent } from "./sent-flag";
+import { GATE_PANEL_HREF } from "@/config/gate";
 
 export type JoinRequestFormProps = {
   ideaId: string;
@@ -98,7 +99,7 @@ export function JoinRequestForm({ ideaId, roles }: JoinRequestFormProps) {
           <p>{state.message}</p>
           {state.code && GATE_MESSAGE_CODES.has(state.code) ? (
             <p className="mt-1">
-              <Link href="/settings/profile" className="underline">
+              <Link href={GATE_PANEL_HREF} className="underline">
                 Check your GitHub verification
               </Link>
             </p>

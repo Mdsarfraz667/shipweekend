@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formDataToIdeaInput, formatWeekend, splitStack, upcomingSaturdays } from "@/lib/ideas-form";
+import { formatWeekendDate as formatWeekend } from "@/lib/format-date";
+import { formDataToIdeaInput, splitStack, upcomingSaturdays } from "@/lib/ideas-form";
 import { ideaInputSchema, normaliseStack } from "@/lib/ideas-schema";
 
 const NOW = new Date("2026-01-07T12:00:00.000Z");

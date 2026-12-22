@@ -7,6 +7,7 @@ import { ProfileForm } from "@/components/profile/profile-form";
 import { Card } from "@/components/ui";
 import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
+import { getGateView } from "@/server/gate/check";
 import { getEditableProfile } from "@/server/queries/profile";
 
 export const metadata: Metadata = { title: "Profile settings" };
@@ -17,7 +18,27 @@ export default async function ProfileSettingsPage() {
   if (!profile) redirect("/signin");
 
   const isComplete = profile.profileCompletedAt !== null;
+  // Users the gate refuses are sent here to see their numbers, so put the panel first for them.
+  const gate = await getGateView(user.id, new Date());
+  const gateFirst = gate?.status !== "PASSED";
   const publicPath = profile.username ? `/u/${encodeURIComponent(profile.username)}` : null;
+
+  const gatePanel = <GateSlot key="gate-panel" />;
+  const profileSection = (
+    <section key="profile-form" aria-labelledby="profile-form-heading">
+      <Card className="space-y-4">
+        <h2 id="profile-form-heading" className="text-xl">
+          Your developer profile
+        </h2>
+        <ProfileForm
+          initialValues={toFormValues(profile)}
+          timeZones={timeZones()}
+          intent="settings"
+          submitLabel="Save profile"
+        />
+      </Card>
+    </section>
+  );
 
   return (
     <div className="mx-auto max-w-2xl space-y-8">
@@ -40,21 +61,11 @@ export default async function ProfileSettingsPage() {
         </p>
       )}
 
-      <section aria-labelledby="profile-form-heading">
-        <Card className="space-y-4">
-          <h2 id="profile-form-heading" className="text-xl">
-            Your developer profile
-          </h2>
-          <ProfileForm
-            initialValues={toFormValues(profile)}
-            timeZones={timeZones()}
-            intent="settings"
-            submitLabel="Save profile"
-          />
-        </Card>
-      </section>
-
-      <GateSlot />
+      {/*
+        Keyed siblings in one array: when a re-check passes and the panel moves below the
+        form, React moves it instead of remounting it, so the re-check message survives.
+      */}
+      {gateFirst ? [gatePanel, profileSection] : [profileSection, gatePanel]}
     </div>
   );
 }

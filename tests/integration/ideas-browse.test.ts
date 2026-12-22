@@ -4,7 +4,7 @@ import { EMPTY_FILTERS, type IdeaFilters } from "@/lib/ideas-filters";
 import { db } from "@/server/db";
 import { listOpenIdeas } from "@/server/queries/ideas";
 import { resetDb } from "../setup/reset-db";
-import { addMember, createIdeaWithTeam, createUser, testDeps } from "../factories";
+import { addMember, createDemo, createIdeaWithTeam, createUser, startTeam, testDeps } from "../factories";
 
 beforeEach(resetDb);
 
@@ -27,11 +27,11 @@ async function seed() {
   const owner = await createUser();
   const member = await createUser();
   const a = await createIdeaWithTeam({ ownerId: owner.id, title: "A", weekendDate: SAT_1, stack: ["react", "postgres"], roles: ["Frontend Dev", "Designer"] });
-  const b = await createIdeaWithTeam({ ownerId: owner.id, title: "B", weekendDate: SAT_2, stack: ["go"], roles: ["Backend"] });
+  const b = await createIdeaWithTeam({ ownerId: owner.id, title: "B", weekendDate: SAT_2, stack: ["go"], roles: ["Backend", "Writer"] });
   const c = await createIdeaWithTeam({ ownerId: owner.id, title: "C", weekendDate: SAT_3, stack: ["react"], roles: ["Backend", "QA"] });
   await createIdeaWithTeam({ ownerId: owner.id, title: "Closed", weekendDate: SAT_1, stack: ["react"], status: "CLOSED" });
   await createIdeaWithTeam({ ownerId: owner.id, title: "Past", weekendDate: PAST_SAT, stack: ["react"] });
-  // B's only Backend slot is filled: a role=backend search must not return B.
+  // B's Backend slot is filled (Writer is still open): a role=backend search must not return B.
   await addMember({ teamId: b.team.id, userId: member.id, roleSlotId: b.roleSlots[0].id });
   return { a, b, c };
 }
@@ -98,7 +98,7 @@ describe("listOpenIdeas", () => {
     const { b } = await seed();
     const result = await listOpenIdeas(filters({ skill: "go" }), testDeps());
     expect(result.items).toEqual([
-      expect.objectContaining({ id: b.idea.id, openRoles: [], memberCount: 2, stack: ["go"] }),
+      expect.objectContaining({ id: b.idea.id, openRoles: ["Writer"], memberCount: 2, stack: ["go"] }),
     ]);
   });
 
@@ -125,5 +125,51 @@ describe("listOpenIdeas", () => {
     const beyond = await listOpenIdeas(filters({ page: 99 }), testDeps());
     expect(beyond.page).toBe(2);
     expect(beyond.items).toHaveLength(3);
+  });
+
+  describe("only ideas still looking for teammates", () => {
+    async function seedStates() {
+      const owner = await createUser();
+      const [m1, m2, m3] = [await createUser(), await createUser(), await createUser()];
+      await createIdeaWithTeam({ ownerId: owner.id, title: "Forming", weekendDate: SAT_1, stack: ["rust"], roles: ["Backend"] });
+      const started = await createIdeaWithTeam({ ownerId: owner.id, title: "Started", weekendDate: SAT_1, stack: ["rust"], roles: ["Backend", "QA"] });
+      await startTeam(started.team.id);
+      const shipped = await createIdeaWithTeam({ ownerId: owner.id, title: "Shipped", weekendDate: SAT_1, stack: ["rust"], roles: ["Backend"] });
+      await startTeam(shipped.team.id);
+      await createDemo({ teamId: shipped.team.id, submittedById: owner.id, markShipped: true });
+      const full = await createIdeaWithTeam({ ownerId: owner.id, title: "Full", weekendDate: SAT_1, stack: ["rust"], roles: ["Backend", "QA", "Design"] });
+      for (const [i, user] of [m1, m2, m3].entries()) {
+        await addMember({ teamId: full.team.id, userId: user.id, roleSlotId: full.roleSlots[i].id });
+      }
+    }
+
+    it("excludes started, shipped and full teams from the list and the count", async () => {
+      await seedStates();
+      const result = await listOpenIdeas(filters(), testDeps());
+      expect(result.items.map((i) => i.title)).toEqual(["Forming"]);
+      expect(result).toMatchObject({ total: 1, totalPages: 1, page: 1 });
+    });
+
+    it("applies the same rule under filters (skill and role)", async () => {
+      await seedStates();
+      expect(await titles({ skill: "rust" })).toEqual(["Forming"]);
+      expect(await titles({ role: "qa" })).toEqual([]);
+      expect(await titles({ role: "backend" })).toEqual(["Forming"]);
+    });
+
+    it("counts and paginates only listable ideas", async () => {
+      const owner = await createUser();
+      const count = IDEAS_PAGE_SIZE + 1;
+      for (let i = 0; i < count; i++) {
+        const date = new Date(SAT_1.getTime() + i * 7 * 24 * 60 * 60 * 1000);
+        const created = await createIdeaWithTeam({ ownerId: owner.id, title: `Idea ${String(i).padStart(2, "0")}`, weekendDate: date });
+        // Every other idea has started: it must not count towards total or pages.
+        if (i % 2 === 1) await startTeam(created.team.id);
+      }
+      const listable = Math.ceil(count / 2);
+      const result = await listOpenIdeas(filters(), testDeps());
+      expect(result).toMatchObject({ total: listable, totalPages: Math.max(1, Math.ceil(listable / IDEAS_PAGE_SIZE)), page: 1 });
+      expect(result.items.every((item) => Number(item.title.slice(-2)) % 2 === 0)).toBe(true);
+    });
   });
 });

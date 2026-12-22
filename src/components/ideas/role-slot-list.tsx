@@ -7,8 +7,11 @@ export type RoleSlotView = {
   member: { user: { username: string | null; name: string | null } } | null;
 };
 
-/** Each role slot marked Open or Filled (with the member's name). */
-export function RoleSlotList({ slots }: { slots: RoleSlotView[] }) {
+/**
+ * Each role slot marked Filled (with the member's name) or, when unfilled, "Open"
+ * while the idea takes requests and "Closed" otherwise (closed idea, team started).
+ */
+export function RoleSlotList({ slots, acceptingRequests }: { slots: RoleSlotView[]; acceptingRequests: boolean }) {
   return (
     <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
       {slots.map((slot) => {
@@ -23,7 +26,7 @@ export function RoleSlotList({ slots }: { slots: RoleSlotView[] }) {
                 {user?.username ? <Link href={`/u/${encodeURIComponent(user.username)}`}>{who}</Link> : <span>{who}</span>}
               </span>
             ) : (
-              <Badge tone="success">Open</Badge>
+              <Badge tone={acceptingRequests ? "success" : "neutral"}>{acceptingRequests ? "Open" : "Closed"}</Badge>
             )}
           </li>
         );

@@ -8,3 +8,9 @@ export const GATE_THRESHOLDS = {
 } as const;
 
 export type GateThresholds = typeof GATE_THRESHOLDS;
+
+/** Stable id of the gate panel on /settings/profile, so gate notices can link straight to it. */
+export const GATE_PANEL_ID = "github-check";
+
+/** Where every "see your GitHub numbers" link points. */
+export const GATE_PANEL_HREF = `/settings/profile#${GATE_PANEL_ID}`;

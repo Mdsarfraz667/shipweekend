@@ -37,19 +37,26 @@ export function browseWhere(filters: IdeaFilters, now: Date): Prisma.IdeaWhereIn
   const to = filters.to ? parseIsoDate(filters.to) : null;
   const lowerBound = from && from > today ? from : today;
 
+  // Browse lists ideas that can still take a teammate: idea OPEN, team still FORMING
+  // (join requests to a started team are refused) and at least one unfilled role slot.
+  // The role filter narrows "some unfilled slot" to one whose name matches.
+  const openSlot: Prisma.RoleSlotWhereInput = filters.role
+    ? { member: { is: null }, name: { contains: escapeLike(filters.role), mode: "insensitive" } }
+    : { member: { is: null } };
+
   return {
     status: "OPEN",
+    team: { is: { status: "FORMING" } },
     weekendDate: { gte: lowerBound, ...(to ? { lte: to } : {}) },
     // `has` compiles to `stack @> ARRAY[$1]`, an operator the GIN(stack) index supports.
     ...(filters.skill ? { stack: { has: filters.skill } } : {}),
-    ...(filters.role
-      ? { roleSlots: { some: { member: { is: null }, name: { contains: escapeLike(filters.role), mode: "insensitive" } } } }
-      : {}),
+    roleSlots: { some: openSlot },
   };
 }
 
 /**
- * OPEN ideas from today (UTC) on, soonest weekend first then newest, filtered and paginated.
+ * Ideas looking for teammates (see browseWhere) from today (UTC) on, soonest weekend
+ * first then newest, filtered and paginated.
  * A page past the end is clamped to the last page.
  */
 export async function listOpenIdeas(filters: IdeaFilters, deps: Deps): Promise<IdeaPage> {

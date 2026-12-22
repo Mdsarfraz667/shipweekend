@@ -8,6 +8,8 @@
  *   That is neither a pass nor a fail, so say so and offer to try again. Reloading
  *   /ideas/new runs the check again.
  */
+import { GATE_PANEL_HREF } from "@/config/gate";
+
 export type GateNoticeKind = "failed" | "error";
 
 export type GateNoticeContent = {
@@ -22,7 +24,7 @@ export const GATE_FAILED_CONTENT: GateNoticeContent = {
   title: "Posting needs a more experienced GitHub account",
   explanation:
     "To keep teams reliable, ideas can only be posted by developers whose GitHub account meets the experience requirements (account age, merged pull requests and recent contributions). Your profile settings show your numbers and what is missing.",
-  action: { label: "Go to profile settings", href: "/settings/profile" },
+  action: { label: "Go to profile settings", href: GATE_PANEL_HREF },
 };
 
 export const GATE_ERROR_CONTENT: GateNoticeContent = {

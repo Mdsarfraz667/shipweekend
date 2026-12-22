@@ -12,7 +12,7 @@ export function OwnerControls({ ideaId, editable }: OwnerControlsProps) {
         Your idea
       </h2>
       {editable ? (
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+        <div className="flex flex-col items-start gap-4 sm:flex-row">
           <ButtonLink href={`/ideas/${ideaId}/edit`} variant="secondary">
             Edit
           </ButtonLink>

@@ -46,12 +46,3 @@ export function upcomingSaturdays(now: Date, count: number = WEEKEND_CHOICES): s
   const first = nextSaturday(now);
   return Array.from({ length: count }, (_, i) => toIsoDate(addUtcDays(first, i * 7)));
 }
-
-/** "2026-01-10" → "Sat 10 Jan 2026" (UTC, fixed English format so server and client agree). */
-export function formatWeekend(isoOrDate: string | Date): string {
-  const date = typeof isoOrDate === "string" ? new Date(`${isoOrDate}T00:00:00.000Z`) : isoOrDate;
-  return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;

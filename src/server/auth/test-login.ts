@@ -13,8 +13,9 @@ export const testLoginSchema = z.object({
   username: z
     .string()
     .trim()
-    .min(2, { error: "Username must be at least 2 characters." })
-    .max(39, { error: "Username must be at most 39 characters." })
+    // abort: a too-short or too-long name reports that one problem, not the pattern too.
+    .min(2, { error: "Username must be at least 2 characters.", abort: true })
+    .max(39, { error: "Username must be at most 39 characters.", abort: true })
     .regex(GITHUB_LOGIN_PATTERN, {
       error: "Use letters, numbers and single hyphens (not at the start or end).",
     }),

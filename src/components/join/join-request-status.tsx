@@ -1,6 +1,6 @@
 import { Badge, type BadgeTone } from "@/components/ui";
 import type { JoinRequestStatus as RequestStatus } from "@/generated/prisma/enums";
-import { formatJoinDate } from "./format";
+import { formatDate } from "@/lib/format-date";
 import { JoinRequestOutcome } from "./join-request-outcome";
 
 export type JoinRequestStatusProps = {
@@ -18,7 +18,7 @@ const STATUS: Record<RequestStatus, { label: string; tone: BadgeTone; text: stri
 /** The current user's own request for this idea. */
 export function JoinRequestStatus({ ideaId, request }: JoinRequestStatusProps) {
   const status = STATUS[request.status];
-  const decided = request.decidedAt ? ` · decided ${formatJoinDate(request.decidedAt)}` : "";
+  const decided = request.decidedAt ? ` · decided ${formatDate(request.decidedAt)}` : "";
   return (
     <section aria-labelledby="own-join-request-title" className="space-y-2">
       <h2 id="own-join-request-title" className="text-lg font-bold">
@@ -32,7 +32,7 @@ export function JoinRequestStatus({ ideaId, request }: JoinRequestStatusProps) {
           </span>
         </p>
         <p className="text-sm text-ink-muted">
-          {status.text} Sent {formatJoinDate(request.createdAt)}
+          {status.text} Sent {formatDate(request.createdAt)}
           {decided}.
         </p>
       </JoinRequestOutcome>

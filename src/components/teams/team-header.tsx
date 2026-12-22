@@ -2,7 +2,9 @@ import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { toIsoDate } from "@/lib/dates";
 import type { TeamPage } from "@/server/queries/teams";
-import { STATUS_LABEL, STATUS_TONE, formatTimestamp, formatWeekendDate } from "./format";
+import { formatTimestamp, formatWeekendDate } from "@/lib/format-date";
+import { TEAM_STATUS_LABEL } from "@/lib/team-phase";
+import { STATUS_TONE } from "./format";
 
 type TeamHeaderProps = { idea: TeamPage["idea"]; team: TeamPage["team"] };
 
@@ -16,9 +18,9 @@ export function TeamHeader({ idea, team }: TeamHeaderProps) {
         </Link>
       </h1>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-muted">
-        <Badge tone={STATUS_TONE[team.status]}>
+        <Badge tone={STATUS_TONE[team.displayStatus]}>
           <span className="sr-only">Status: </span>
-          {STATUS_LABEL[team.status]}
+          {TEAM_STATUS_LABEL[team.displayStatus]}
         </Badge>
         <span>
           Weekend of{" "}

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { IDEA_EXCERPT_LENGTH, TEAM_MAX_MEMBERS } from "@/config/ideas";
-import { formatWeekend } from "@/lib/ideas-form";
+import { formatWeekendDate } from "@/lib/format-date";
 import type { IdeaCard as IdeaCardData } from "@/server/queries/ideas";
 import { StackTags } from "./stack-tags";
 
@@ -15,7 +15,7 @@ export function IdeaCard({ idea }: { idea: IdeaCardData }) {
   return (
     <article aria-labelledby={titleId} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-surface p-5 shadow-card">
       <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">
-        <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+        <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
       </p>
       <h2 id={titleId} className="text-lg leading-snug [overflow-wrap:anywhere]">
         <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">

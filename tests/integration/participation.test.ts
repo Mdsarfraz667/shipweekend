@@ -193,6 +193,13 @@ describe("getConfirmationState", () => {
     expect(await getConfirmationState(team.id, owner.id, after())).toMatchObject({ open: false, closedReason: "NOT_STARTED" });
   });
 
+  it("forming team: weekendOver tells the card whether the team can still start", async () => {
+    const { team, owner } = await startedTeam({ start: false });
+    const before = await getConfirmationState(team.id, owner.id, testDeps({ now: DURING_WEEKEND }));
+    expect(before).toMatchObject({ closedReason: "NOT_STARTED", weekendOver: false });
+    expect(await getConfirmationState(team.id, owner.id, after())).toMatchObject({ closedReason: "NOT_STARTED", weekendOver: true });
+  });
+
   it("after the weekend: open, other teammates only, with the viewer's recorded answers", async () => {
     const { team, owner, b, c } = await startedTeam();
     await confirmParticipation(owner.id, { teamId: team.id, subjectId: c.id, tookPart: false }, after());

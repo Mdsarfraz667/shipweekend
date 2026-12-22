@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { getTeamPage } from "@/server/queries/teams";
 import { resetDb } from "../setup/reset-db";
-import { TEST_NOW, addMember, createDemo, createIdeaWithTeam, createUser, startTeam } from "../factories";
+import { TEST_NOW, addMember, createDemo, createIdeaWithTeam, createUser, startTeam, testDeps } from "../factories";
 
 beforeEach(resetDb);
+
+const deps = testDeps();
 
 async function setup() {
   const owner = await createUser({ email: "owner@example.com" });
@@ -17,15 +19,15 @@ async function setup() {
 
 describe("getTeamPage", () => {
   it("returns null for an unknown team", async () => {
-    expect(await getTeamPage("missing", null)).toBeNull();
+    expect(await getTeamPage("missing", null, deps)).toBeNull();
   });
 
   it("sets viewer flags for owner, member, non-member and signed-out", async () => {
     const { owner, member, stranger, team } = await setup();
-    expect((await getTeamPage(team.id, owner.id))?.viewer).toEqual({ isSignedIn: true, isMember: true, isOwner: true });
-    expect((await getTeamPage(team.id, member.id))?.viewer).toEqual({ isSignedIn: true, isMember: true, isOwner: false });
-    expect((await getTeamPage(team.id, stranger.id))?.viewer).toEqual({ isSignedIn: true, isMember: false, isOwner: false });
-    expect((await getTeamPage(team.id, null))?.viewer).toEqual({ isSignedIn: false, isMember: false, isOwner: false });
+    expect((await getTeamPage(team.id, owner.id, deps))?.viewer).toEqual({ isSignedIn: true, isMember: true, isOwner: true });
+    expect((await getTeamPage(team.id, member.id, deps))?.viewer).toEqual({ isSignedIn: true, isMember: true, isOwner: false });
+    expect((await getTeamPage(team.id, stranger.id, deps))?.viewer).toEqual({ isSignedIn: true, isMember: false, isOwner: false });
+    expect((await getTeamPage(team.id, null, deps))?.viewer).toEqual({ isSignedIn: false, isMember: false, isOwner: false });
   });
 
   it("returns idea, members with roles, tasks, newest-first updates and the demo", async () => {
@@ -38,7 +40,7 @@ describe("getTeamPage", () => {
     });
     await createDemo({ teamId: team.id, submittedById: owner.id });
 
-    const page = await getTeamPage(team.id, null);
+    const page = await getTeamPage(team.id, null, deps);
     expect(page?.idea).toMatchObject({ id: idea.id, title: "Weekend app", stack: idea.stack });
     expect(page?.team).toMatchObject({ status: "STARTED", goal: "share a link to their weekend project", memberCount: 2 });
     expect(page?.members.map((m) => [m.id, m.isOwner, m.roleName])).toEqual([
@@ -55,8 +57,39 @@ describe("getTeamPage", () => {
     const { owner, member, team } = await setup();
     await db.task.create({ data: { teamId: team.id, title: "Task", createdById: owner.id, assigneeId: member.id } });
     await db.progressUpdate.create({ data: { teamId: team.id, authorId: owner.id, body: "hi" } });
-    const json = JSON.stringify(await getTeamPage(team.id, owner.id));
+    const json = JSON.stringify(await getTeamPage(team.id, owner.id, deps));
     expect(json).not.toContain("@example.com");
     for (const key of ["email", "access_token", "gateStatus", "githubId"]) expect(json).not.toContain(`"${key}"`);
+  });
+
+  it("returns the chat link to members only; non-members and signed-out visitors get null", async () => {
+    const { owner, member, stranger, team } = await setup();
+    await db.team.update({
+      where: { id: team.id },
+      data: { chatUrl: "https://discord.gg/secret-room", repoUrl: "https://github.com/acme/app" },
+    });
+
+    expect((await getTeamPage(team.id, owner.id, deps))?.team.chatUrl).toBe("https://discord.gg/secret-room");
+    expect((await getTeamPage(team.id, member.id, deps))?.team.chatUrl).toBe("https://discord.gg/secret-room");
+    for (const viewer of [stranger.id, null]) {
+      const page = await getTeamPage(team.id, viewer, deps);
+      expect(page?.team.chatUrl).toBeNull();
+      expect(page?.team.repoUrl).toBe("https://github.com/acme/app");
+      expect(JSON.stringify(page)).not.toContain("secret-room");
+    }
+  });
+
+  it("derives weekendOver and the display status from deps.now (Monday 00:00 UTC)", async () => {
+    const { owner, team } = await setup();
+    await startTeam(team.id);
+    const monday = new Date("2026-01-12T00:00:00.000Z"); // the factory's weekend is Sat 2026-01-10
+    const during = await getTeamPage(team.id, owner.id, testDeps({ now: new Date(monday.getTime() - 1) }));
+    expect(during?.team).toMatchObject({ status: "STARTED", displayStatus: "STARTED", weekendOver: false });
+    const afterwards = await getTeamPage(team.id, owner.id, testDeps({ now: monday }));
+    expect(afterwards?.team).toMatchObject({ status: "STARTED", displayStatus: "WEEKEND_OVER", weekendOver: true });
+
+    await createDemo({ teamId: team.id, submittedById: owner.id, markShipped: true });
+    const shipped = await getTeamPage(team.id, owner.id, testDeps({ now: monday }));
+    expect(shipped?.team).toMatchObject({ status: "SHIPPED", displayStatus: "SHIPPED", weekendOver: true });
   });
 });
