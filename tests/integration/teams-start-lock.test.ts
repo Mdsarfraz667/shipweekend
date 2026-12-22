@@ -115,7 +115,8 @@ async function readState(teamId: string, requestId: string) {
   return { teamStatus: team.status, memberCount: team.memberCount, members, requestStatus: request.status };
 }
 
-const NOT_JOINED = { teamStatus: "STARTED", memberCount: 1, members: 1, requestStatus: "PENDING" } as const;
+// Starting the team declines the request it never accepted (it would otherwise stay PENDING forever).
+const NOT_JOINED = { teamStatus: "STARTED", memberCount: 1, members: 1, requestStatus: "DECLINED" } as const;
 const JOINED_THEN_STARTED = { teamStatus: "STARTED", memberCount: 2, members: 2, requestStatus: "ACCEPTED" } as const;
 
 describe("startTeam vs acceptRequest (team row lock)", () => {

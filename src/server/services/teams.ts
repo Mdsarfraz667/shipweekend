@@ -223,6 +223,12 @@ export async function startTeam(
         data: { status: "STARTED", startedAt },
       });
       if (updated.count === 0) return err("RULE_VIOLATION", "This team has already started.");
+      // A started team takes no new members (acceptRequest refuses), so decline whatever is
+      // still pending instead of leaving requesters waiting on a decision that cannot come.
+      await tx.joinRequest.updateMany({
+        where: { status: "PENDING", idea: { team: { id: teamId } } },
+        data: { status: "DECLINED", decidedAt: startedAt },
+      });
       return ok({ status: "STARTED" as const, startedAt });
     }, TEAM_LOCK_TX_OPTIONS);
   } catch (error) {

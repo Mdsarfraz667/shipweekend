@@ -487,3 +487,41 @@ describe("Team row lock (updateIdea / closeIdea)", () => {
     },
   );
 });
+
+describe("idea id from the client (bound action argument)", () => {
+  // Server action arguments are decoded from the request, so a hand-made call can send any
+  // JSON value as the idea id. It must come back as a typed error, never a thrown Prisma error.
+  const forgedIds: unknown[] = [{ not: "x" }, ["a"], 42, null, "", "x".repeat(65)];
+
+  it("closeIdea answers NOT_FOUND for a forged id and changes nothing", async () => {
+    const owner = await createUser();
+    const other = await createUser();
+    const theirs = await createIdeaWithTeam({ ownerId: other.id });
+    const request = await createJoinRequest({
+      ideaId: theirs.idea.id,
+      roleSlotId: theirs.roleSlots[0]!.id,
+      userId: (await createUser()).id,
+    });
+
+    for (const id of forgedIds) {
+      const result = await closeIdea(owner.id, id as string, testDeps());
+      expect(result).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    }
+    expect((await db.joinRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe("PENDING");
+    expect((await db.idea.findUniqueOrThrow({ where: { id: theirs.idea.id } })).status).toBe("OPEN");
+  });
+
+  it("updateIdea answers NOT_FOUND for a forged id, with valid or invalid input", async () => {
+    const owner = await createUser();
+    for (const id of forgedIds) {
+      expect(await updateIdea(owner.id, id as string, validInput(), testDeps())).toMatchObject({
+        ok: false,
+        error: { code: "NOT_FOUND" },
+      });
+      expect(await updateIdea(owner.id, id as string, {}, testDeps())).toMatchObject({
+        ok: false,
+        error: { code: "NOT_FOUND" },
+      });
+    }
+  });
+});

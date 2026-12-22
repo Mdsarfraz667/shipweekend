@@ -9,7 +9,15 @@ import {
   updateTeamSettings,
 } from "@/server/services/teams";
 import { resetDb } from "../setup/reset-db";
-import { TEST_NOW, addMember, createIdeaWithTeam, createUser, startTeam as startTeamRow, testDeps } from "../factories";
+import {
+  TEST_NOW,
+  addMember,
+  createIdeaWithTeam,
+  createJoinRequest,
+  createUser,
+  startTeam as startTeamRow,
+  testDeps,
+} from "../factories";
 
 beforeEach(resetDb);
 
@@ -87,6 +95,38 @@ describe("startTeam", () => {
         error: { code: "FORBIDDEN" },
       });
     }
+  });
+
+  it("declines every pending join request when the team starts, so none is left waiting forever", async () => {
+    const owner = await createUser();
+    const [early, late] = [await createUser(), await createUser()];
+    const { idea, team, roleSlots } = await createIdeaWithTeam({ ownerId: owner.id });
+    await db.team.update({ where: { id: team.id }, data: { goal: GOAL } });
+    const pendingA = await createJoinRequest({ ideaId: idea.id, roleSlotId: roleSlots[0].id, userId: early.id });
+    const pendingB = await createJoinRequest({ ideaId: idea.id, roleSlotId: roleSlots[1].id, userId: late.id });
+
+    expect((await startTeam(owner.id, { teamId: team.id }, deps)).ok).toBe(true);
+
+    const rows = await db.joinRequest.findMany({
+      where: { id: { in: [pendingA.id, pendingB.id] } },
+      select: { status: true, decidedAt: true },
+    });
+    expect(rows).toEqual([
+      { status: "DECLINED", decidedAt: TEST_NOW },
+      { status: "DECLINED", decidedAt: TEST_NOW },
+    ]);
+  });
+
+  it("a start that fails leaves pending join requests untouched", async () => {
+    const owner = await createUser();
+    const requester = await createUser();
+    const { idea, team, roleSlots } = await createIdeaWithTeam({ ownerId: owner.id });
+    const pending = await createJoinRequest({ ideaId: idea.id, roleSlotId: roleSlots[0].id, userId: requester.id });
+
+    // No goal yet → RULE_VIOLATION.
+    expect((await startTeam(owner.id, { teamId: team.id }, deps)).ok).toBe(false);
+
+    expect((await db.joinRequest.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("PENDING");
   });
 
   it("unknown team → NOT_FOUND", async () => {
