@@ -1,12 +1,13 @@
+import { DemoSection } from "@/components/demos";
+
 /**
- * PLACEHOLDER — filled by the demo feature (8) at integration.
+ * Demo block of the team page (feature 8).
  *
  * Contract: receives `{ teamId }`, loads what it needs itself, and returns either
- * null (nothing to show) or a complete `<section>` with its own "Demo" heading
- * (h2, like the other team page sections). The team page mounts it at the bottom
- * unconditionally, so returning null leaves no empty heading behind.
+ * null (unknown team) or a complete `<section>` with its own "Demo" h2. The form
+ * is shown only to members of a STARTED/SHIPPED team before the weekend closes;
+ * submitDemo re-checks all of that on the server.
  */
 export async function DemoSlot({ teamId }: { teamId: string }) {
-  void teamId;
-  return null;
+  return <DemoSection teamId={teamId} />;
 }
