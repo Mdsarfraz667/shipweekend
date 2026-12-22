@@ -8,6 +8,7 @@ import { OwnerControls } from "@/components/ideas/owner-controls";
 import { RoleSlotList } from "@/components/ideas/role-slot-list";
 import { StackTags } from "@/components/ideas/stack-tags";
 import { TeamSummary } from "@/components/ideas/team-summary";
+import { IdeaFitSection } from "@/components/matching/idea-fit-section";
 import { formatWeekendDate } from "@/lib/format-date";
 import { ideaAvailability } from "@/lib/idea-availability";
 import { getCurrentUser } from "@/server/auth/session";
@@ -76,6 +77,8 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
         <TeamSummary team={idea.team} />
         <RoleSlotList slots={idea.roleSlots} acceptingRequests={availability === "OPEN"} />
       </section>
+
+      <IdeaFitSection ideaId={idea.id} viewerId={user?.id ?? null} />
 
       <JoinSection ideaId={idea.id} />
 

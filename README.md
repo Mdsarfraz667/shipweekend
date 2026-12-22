@@ -9,6 +9,12 @@ team sets a goal, builds Saturday and Sunday, publishes a demo in a public galle
 afterwards teammates confirm who took part. Those answers become a reliability score on
 each public profile.
 
+Signed-in developers with a completed profile also see, in plain sentences, how they fit
+each open role: which stack technologies and role skills they have or miss, their
+experience level next to the owner's, and how many daytime hours they share with the owner
+on that Saturday, summed up as a Strong, Good or Partial fit. Owners see the same reasons
+for each pending join request. Nothing is ranked or hidden by it.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
@@ -268,7 +274,7 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   plus 2.2 AA rules such as target size) on every route at 320–1280 px, and keyboard-only
   Playwright tests. No real screen reader (VoiceOver, NVDA) session has been run
   (`docs/notes/11d-a11y.md`).
-- **Not built** (by design): webhooks, teammate matching, live updates, chat, video,
-  code editor, payments.
+- **Not built**: chat, video calls, a code editor, payments (never, by design). GitHub
+  webhooks and live team updates are planned after v1-core (`docs/FEATURES.md`).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.

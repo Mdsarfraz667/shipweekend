@@ -188,6 +188,22 @@ export async function seedTask(
   return taskId;
 }
 
+export type SeededProfile = {
+  skills: string[];
+  level: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | "EXPERT";
+  timezone: string;
+};
+
+/** Fills a seeded user's public profile and marks it completed (as onboarding does). */
+export async function completeProfile(pool: Pool, userId: string, profile: SeededProfile): Promise<void> {
+  await pool.query(
+    `UPDATE "User" SET skills = $2, "experienceLevel" = $3::"ExperienceLevel", timezone = $4,
+       availability = 'FULL_WEEKEND'::"Availability", "profileCompletedAt" = ${UTC_NOW}, "updatedAt" = ${UTC_NOW}
+     WHERE id = $1`,
+    [userId, profile.skills, profile.level, profile.timezone],
+  );
+}
+
 /** A notification row for `userId` (F-13), unread unless `read`. Returns its id. */
 export async function seedNotification(
   pool: Pool,
