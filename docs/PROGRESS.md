@@ -42,6 +42,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
 | 12 | Explainable teammate matching (F-12) | **merged**, tagged `v1.1-matching` | feat/12-matching | 3d8b14e |
 | 13 | In-app notifications (F-13) | **merged**, tagged `v1.2-notifications` | feat/13-notifications | db67e63 |
+| 14 | Owner dashboard (F-14) | **merged**, tagged `v1.3-dashboard` | feat/14-dashboard | 11fd0af |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -341,6 +342,24 @@ are unmerged, and continue from there without redoing merged work.
   docs: none); the next full run on main happens with the dashboard merge.
   Load note: with two subagents and a verification run at once the load average reached
   23 and a subagent's race loop took 739 s instead of about 90 s; nothing timed out.
+
+- 2026-12-23 05:20 — F-14 owner dashboard merged (11fd0af), tagged `v1.3-dashboard`.
+  `/dashboard` ("My weekend", protected): pending requests across the viewer's ideas
+  with Accept/Decline through the existing actions and the requester's fit, my ideas,
+  my teams with a next-step sentence, my own pending requests. No schema change; every
+  query filtered by the session user; only name, username and avatar of other users.
+  No existing assertion changed. Branch with main merged in: lint 0, type-check 0,
+  vitest 57 files / 706 tests, build 0, Playwright 195 passed / 4 skipped. (The first
+  run of that branch failed in type-check and 74 tests because the orchestrator had
+  not regenerated the Prisma client in the worktree after the notifications migration;
+  after `pnpm db:generate` everything passed. Not a code fault.)
+  On main after the merge: lint 0, type-check 0, build 0, race loop "all 20 runs passed
+  in 375s", Playwright 195 passed / 4 skipped; vitest **705 passed / 1 failed** on the
+  first run: `join-race.test.ts`, a test factory's setup transaction took 5.4 s against
+  Prisma's 5 s limit while a subagent's tests ran at the same time (load average 21).
+  Re-run of the whole suite on main: 57 files / 706 tests passed. A load timeout in
+  test setup, not a product fault, but it is a weakness of that test under load.
+  From here on: one subagent or one verification run at a time.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
