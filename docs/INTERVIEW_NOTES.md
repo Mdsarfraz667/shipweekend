@@ -452,6 +452,73 @@ are the last line of defence.**
    instead of guessing from its name, and include Sunday for people who are available on
    Sunday only.
 
+## 13. In-app notifications (F-13)
+
+**Decisions**
+- **One table, one migration.** `Notification` (userId, type enum, ideaId?, teamId?,
+  actorId?, createdAt, readAt?) with index (userId, readAt, createdAt), migration
+  `20261222215835_notifications`. Recipient, idea and team cascade; the actor is `SET NULL`.
+- **Written in the event's transaction.** Each service calls `notify(tx, rows)`
+  (`src/server/services/notifications.ts`) with its own transaction client after its writes:
+  `requestToJoin` (owner), `acceptRequest` (requester, plus every auto-declined competitor),
+  `declineRequest`, `closeIdea` and `startTeam` (every declined requester), `startTeam`
+  (members except the owner), first `submitDemo` (members except the submitter). `notify`
+  drops a row whose recipient is the actor. The three auto-decline paths share
+  `declinePendingRequests` in `src/server/services/join-requests.ts`, which declines exactly
+  the ids it read, under the Team lock, and notifies them.
+- **Rendered at read time.** `src/server/queries/notifications.ts` turns type + idea title +
+  actor name into a sentence ("Ada accepted your request to join “Snack tracker”. You are on
+  the team."). A deleted actor reads "Someone …". Only public fields are selected.
+- **Session-scoped reads and writes.** Count, list and mark-read take the user id from the
+  session. Mark-read is `updateMany({ id, userId: actorId, readAt: null })`; another user's
+  id returns NOT_FOUND and changes nothing. Mark all is the same without `id`.
+- **UI.** Header bell (server-rendered count, sr-only "Notifications, 3 unread", badge "9+"
+  above 9, 44 px target, not shown when signed out). `/notifications`: h1, `<ul>` with an
+  "Unread" text badge plus a left accent border, `formatTimestamp`, per-row "Mark as read"
+  and "Mark all as read" as `useActionState` forms (work before hydration), pagination of
+  20, an empty state, `loading.tsx`, `error.tsx`. After "Mark as read" focus moves to the
+  row's link (the button is gone); after "Mark all" to the h1, with a status message.
+  Protected like `/settings/profile`: `src/proxy.ts` plus `requireUser()` with callbackUrl.
+
+**Rejected**
+- *Writing after commit / an outbox table with a worker:* after-commit loses the row if
+  the process dies between the two writes; an outbox needs a worker, retries and
+  idempotency for what is one INSERT that can simply join the transaction. An outbox earns
+  its keep when delivery leaves the database (email, push), which F-13 does not do.
+- *Storing the rendered text:* goes stale when an idea or user is renamed and copies
+  user-written text into another table.
+- *Polling or websockets for a live count:* the spec says page load only; polling costs a
+  query per open tab every few seconds; websockets need a long-lived server process that a
+  serverless deployment does not give.
+- *Email:* a new secret, an outside service, bounce handling and unsubscribe rules.
+- *Returning FORBIDDEN for another user's notification:* tells the caller the id exists.
+
+**Questions**
+1. *How do you guarantee a notification exists exactly when the event happened?* It is an
+   INSERT in the same transaction: both commit or neither. Refused actions return before
+   any write. The integration tests assert the count is unchanged for a non-owner accept,
+   a request to a closed idea, a start without a goal, a non-member's demo and invalid
+   input.
+2. *Does it change the race behaviour of accept?* No. The INSERT happens under the Team
+   lock that already serialises accepts. The race test now also checks that N accepts
+   produce exactly one "accepted" row per member added and one "declined" row per declined
+   request (20 iterations × 20 runs of `scripts/race-loop.sh`).
+3. *Why can't a user mark someone else's notification?* The id comes from the form, but
+   the user id comes from the session and is part of the `WHERE`. Zero rows updated plus "not
+   yours" gives NOT_FOUND, identical to a missing id.
+4. *What does the reader see if the actor deleted their account?* "Someone asked to join
+   “…”." (`actorId` is set to NULL by the foreign key). If the idea is deleted the
+   notification goes with it (cascade).
+5. *How would you add email later?* Then an outbox makes sense: the transaction writes the
+   notification, a worker sends mail for new rows and records delivery. The in-app row stays
+   the source of truth.
+6. *Why does the bell not update while I sit on a page?* By design for this version: the
+   count is read on every page load and after mark-read (the actions revalidate from the
+   root layout). Live updates are a later feature.
+7. *What about the index?* `(userId, readAt, createdAt)` serves the unread count
+   (`userId = ? AND readAt IS NULL`) and the list (`userId = ?` ordered by `createdAt`) for
+   one user. No index on `actorId`/`ideaId`/`teamId`: cascades scan, acceptable at this size.
+
 ## What I would do next
 
 1. Do the real GitHub sign-in (B-001) and push to GitHub so CI runs once.
@@ -463,7 +530,8 @@ are the last line of defence.**
    with `EXPLAIN` on realistic data.
 5. Real 404 status codes for unknown teams, demos and profiles (move the loading
    boundaries).
-6. Notifications for join requests and a weekend countdown (owner's backlog).
+6. A weekend countdown (owner's backlog). In-app notifications are done (§13); email or
+   live updates for them are not.
 7. Make `closeIdea` use the same `lockTeam` helper and transaction settings as accept and
    start (it locks the same row, but without the 5-second `lock_timeout`).
 

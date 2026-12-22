@@ -106,7 +106,8 @@ a later feature).
   list, follows the link, marks as read and the count drops; requester sees "accepted";
   empty state; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built as specified: `Notification` table (migration `20261222215835_notifications`), rows written by
+`notify(tx, rows)` inside each event's transaction, header bell and `/notifications` with mark-read (decision D-021).
 
 ## F-14 Owner dashboard (tag `v1.3-dashboard`)
 
