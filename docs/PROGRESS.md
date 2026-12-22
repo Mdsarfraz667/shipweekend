@@ -31,14 +31,14 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | # | Feature | State | Branch | Merged commit |
 |---|---|---|---|---|
 | 1 | Setup, CI, sign-in, layout, design tokens (+ full schema, test setup) | **merged** | feat/01-foundation | caafc83 |
-| 2 | Profile + public profile | in progress | feat/02-profile | — |
-| 3 | GitHub experience gate | in progress | feat/03-gate | — |
-| 4 | Post / edit / close idea | in progress | feat/04-ideas | — |
-| 5 | Browse, filter, paginate ideas | in progress | feat/04-ideas | — |
-| 6 | Join requests + team-limit race test | in progress (service, components, race test; page wiring in the integration step) | feat/06-join | — |
-| 7 | Team page | in progress | feat/07-team | — |
-| 8 | Demo submission | in progress | feat/08-demos | — |
-| 9 | Gallery + shipped projects on profiles | in progress | feat/08-demos | — |
+| 2 | Profile + public profile | **merged** | feat/02-profile | 066bc80 |
+| 3 | GitHub experience gate | **merged** | feat/03-gate | db99424 |
+| 4 | Post / edit / close idea | built; back with a subagent to update to main (real gate) | feat/04-ideas | — |
+| 5 | Browse, filter, paginate ideas | built; same branch as 4 | feat/04-ideas | — |
+| 6 | Join requests + team-limit race test | built; back with a subagent (2 tests assumed the placeholder gate; startTeam lock) | feat/06-join | — |
+| 7 | Team page | **merged** | feat/07-team | 1d159db |
+| 8 | Demo submission | **merged** (form not yet mounted on the team page) | feat/08-demos | d607b1d |
+| 9 | Gallery + shipped projects on profiles | **merged** (gallery and detail pages live; profile list mounts in the integration step) | feat/08-demos | d607b1d |
 | 10 | Participation + reliability score | **merged** (service, formula, components, 40 tests); mounting on team page and profile is in the integration step — components not yet rendered in a browser | feat/10-participation | 9f1bd10 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | not started | — | — |
 
@@ -73,8 +73,11 @@ PostgreSQL is the local Homebrew server rather than Docker Compose.
 
 ## Plan from here
 
-Owner raised the limit to 10 parallel subagents (drop back to 3 if the machine slows or
-tests fail from load). All subagents run on Opus (D-008).
+Parallel limit is 3 subagents (owner, 2026-12-22 ~11:20): with 7 running, load average
+reached about 45 on 8 cores and Playwright tests timed out. All subagents run on Opus (D-008).
+
+Review rule added 2026-12-22 11:30: a branch is checked with current `main` merged into
+it before it is merged, not only as it was written (see the log entry for feature 6).
 
 - Wave A+B (7 parallel, running since 02:55-03:00, worktrees in `.worktrees/`):
   profile · gate · ideas (4+5) · join · teams · demos (8+9) · participation.
@@ -128,20 +131,74 @@ tests fail from load). All subagents run on Opus (D-008).
   Playwright took 2.2 min instead of 12 s because six other subagents were running
   tests at the same time — slow, but no failures from load so far.
 
+- 2026-12-22 ~04:00 — Feature 7 merged (1d159db). Orchestrator read the services
+  (`requireRole` reads TeamMember from the database for every action; start is a
+  conditional update that needs status FORMING and a goal). Branch: lint 0, type-check 0,
+  vitest 143/143, build 0, Playwright 25 passed / 1 failed on the first run (a foundation
+  sign-in test timed out under load), 26 passed / 1 skipped on the re-run. On main after
+  the merge: lint 0, type-check 0, vitest 183/183, build 0, Playwright 26 passed / 1 skipped.
+
+- 2026-12-22 ~04:30 — Feature 3 merged (db99424). Orchestrator read the evaluation, the
+  check/cache/re-check code, the token handling, both GitHub clients and the auth diff.
+  Branch: lint 0, type-check 0, vitest 157/157, build 0, Playwright 25 passed / 2 skipped.
+  On main: lint 0, type-check 0, vitest 241/241, build 0, Playwright 35 passed / 2 skipped.
+  Not verified against GitHub itself: whether the merged-PR search counts private
+  repositories with the `read:user` scope, and the exact rate-limit error shapes.
+  The gate panel is not yet mounted on /settings/profile.
+
+- 2026-12-22 ~05:00 — Features 8 and 9 merged (d607b1d). The merge ran only after lint,
+  type-check, vitest, build and Playwright all exited 0 on the branch. The owner then
+  stopped the session, so the re-run on main happened at 11:22: lint 0, type-check 0,
+  vitest 317/317, build 0, Playwright 48 passed / 2 skipped / **1 failed**
+  (`demos.spec.ts` "no horizontal scroll at phone width": "Cannot use a pool after
+  calling end on the pool"). Cause: with `fullyParallel`, Playwright runs a file's
+  `afterAll` after each group of tests while the module stays loaded, so the shared
+  database pool was closed early. A test bug, not an app bug. Fix built on
+  `fix/e2e-pool` (worker-scoped pool fixture); being verified.
+
+- 2026-12-22 11:30 — Feature 6: branch alone was green (lint 0, type-check 0, vitest
+  157/157, build 0, Playwright 16 passed / 1 skipped) and the orchestrator merged it.
+  On main, 2 of 375 tests then failed: they expected GATE_ERROR for an unchecked user,
+  which was the placeholder gate's behaviour; the real gate re-checks GitHub and passes.
+  The merge was undone (main was never pushed; main is back at d607b1d) and the branch
+  went back to a subagent. Orchestrator mistake: the branch should have been checked
+  with main merged in first. That is now the rule.
+
+- 2026-12-22 11:55 — Pool fix (f0d45b5) and feature 2 (066bc80) merged. Orchestrator read
+  the profile service, action and public query (the user id always comes from the session;
+  the public profile exposes no email, id or gate numbers) and the sign-in change (users
+  with no explicit destination go through /onboarding; the target is always internal).
+  Profile branch with main merged in: lint 0, type-check 0, vitest 352/352, build 0,
+  Playwright 62 passed / 3 skipped. On main after both merges: lint 0, type-check 0,
+  vitest 352/352, build 0, Playwright run twice: 62 passed / 3 skipped both times
+  (the 3 skips are keyboard tests that run on desktop only). The pool failure did not recur.
+
 ## Verification output
 
-Latest full run on `main` at caafc83 (2026-12-22 02:51):
+Latest full run on `main` at 066bc80 (2026-12-22 11:55):
 
 ```
-$ eslint . --max-warnings=0                      -> exit 0, no output
-$ next typegen && tsc --noEmit                   -> Types generated successfully, exit 0
-$ vitest run                                     -> Test Files 11 passed (11) / Tests 99 passed (99)
-$ next build                                     -> exit 0 (routes: /, /_not-found, /api/auth/[...nextauth], /settings/profile, /signin, Proxy)
-$ playwright test                                -> 16 passed, 1 skipped (skip-link keyboard test on the phone project, skipped on purpose)
+$ eslint . --max-warnings=0        -> exit 0
+$ next typegen && tsc --noEmit     -> exit 0
+$ vitest run                       -> Test Files 26 passed (26) / Tests 352 passed (352)
+$ next build                       -> exit 0
+$ playwright test                  -> 62 passed, 3 skipped (1.3m); second run 62 passed, 3 skipped (1.2m)
 ```
 
 ## Honest report
 
-Works: sign-in via the test path, sign-out, protected-page redirect, base layout, the full
-database schema with its constraints. Not built yet: features 2-11. Untested: real GitHub
-sign-in (see BLOCKED.md B-001).
+(Interim, 2026-12-22 11:55. Replaced by the final report when the work is done.)
+
+Works on main, with tests: test sign-in and sign-out, protected-page redirects, profile
+editing, onboarding and public profiles, the GitHub gate with a mocked GitHub, the team
+page (goal, links, tasks, updates, start), demo gallery and demo pages, the
+participation and reliability services.
+
+Built but not on main: posting and browsing ideas, join requests and the race test.
+
+Not yet wired into pages (so never seen in a browser): the gate panel on the profile
+settings page, the demo form and participation section on the team page, shipped
+projects and reliability on public profiles.
+
+Not started: seed script, README, SETUP_FOR_HUMAN, INTERVIEW_NOTES, the full-flow
+Playwright test. Untested: real GitHub sign-in (BLOCKED.md B-001); CI has never run on GitHub.
