@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { Field, Input, SubmitButton } from "@/components/ui";
 import { testSignIn, type TestSignInState } from "@/server/auth/actions";
+import { HAS_CALLBACK_FIELD } from "./sign-in-target";
 
 const GATE_OPTIONS = [
   { value: "PASSED", label: "Passes the GitHub gate" },
@@ -11,7 +12,7 @@ const GATE_OPTIONS = [
 ] as const;
 
 /** Development / Playwright only. Rendered only when isTestLoginEnabled() is true. */
-export function TestSignInForm({ callbackUrl }: { callbackUrl: string }) {
+export function TestSignInForm({ callbackUrl, hasCallbackUrl }: { callbackUrl: string; hasCallbackUrl: string }) {
   const [state, action] = useActionState<TestSignInState, FormData>(testSignIn, {});
 
   return (
@@ -21,6 +22,7 @@ export function TestSignInForm({ callbackUrl }: { callbackUrl: string }) {
       </h2>
       <p className="text-sm text-ink-muted">Local development only. Pick any GitHub-style username.</p>
       <input type="hidden" name="callbackUrl" value={callbackUrl} />
+      <input type="hidden" name={HAS_CALLBACK_FIELD} value={hasCallbackUrl} />
       <Field id="test-username" label="Username" error={state.fieldErrors?.username} required>
         {(p) => <Input name="username" autoComplete="off" required minLength={2} maxLength={39} {...p} />}
       </Field>

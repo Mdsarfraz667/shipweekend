@@ -3,14 +3,21 @@ import { ButtonLink, Button } from "@/components/ui";
 import { getCurrentUser } from "@/server/auth/session";
 import { signOutAction } from "@/server/auth/actions";
 import { Avatar } from "./avatar";
+import { NavLink } from "./nav-link";
 
-const NAV = [
+type NavItem = { href: string; label: string };
+
+// "Ideas" predates this list; no new ideas links are added until the ideas routes land.
+const NAV: readonly NavItem[] = [
   { href: "/ideas", label: "Ideas" },
   { href: "/demos", label: "Demos" },
-] as const;
+];
+
+const SIGNED_IN_NAV: readonly NavItem[] = [{ href: "/settings/profile", label: "Profile" }];
 
 export async function SiteHeader() {
   const user = await getCurrentUser();
+  const items = user ? [...NAV, ...SIGNED_IN_NAV] : NAV;
   const displayName = user?.username ?? user?.name ?? "You";
 
   return (
@@ -29,15 +36,10 @@ export async function SiteHeader() {
         </Link>
 
         <nav aria-label="Main" className="order-3 w-full sm:order-none sm:w-auto">
-          <ul className="flex gap-1">
-            {NAV.map((item) => (
+          <ul className="flex flex-wrap gap-1">
+            {items.map((item) => (
               <li key={item.href}>
-                <Link
-                  href={item.href}
-                  className="inline-flex min-h-11 items-center rounded-md px-3 font-semibold text-ink no-underline hover:bg-sunken"
-                >
-                  {item.label}
-                </Link>
+                <NavLink href={item.href}>{item.label}</NavLink>
               </li>
             ))}
           </ul>

@@ -1,18 +1,9 @@
-import { EmptyState } from "@/components/ui";
+import { ShippedProjects as ShippedProjectsSection } from "@/components/demos";
 
-type ShippedProjectsProps = { displayName: string };
-
-/** Shipped projects on a public profile. The gallery feature (9) fills this in. */
-export function ShippedProjects({ displayName }: ShippedProjectsProps) {
-  return (
-    <section aria-labelledby="shipped-projects-heading" className="space-y-3">
-      <h2 id="shipped-projects-heading" className="text-xl">
-        Shipped projects
-      </h2>
-      <EmptyState
-        title="No shipped projects yet"
-        description={`When ${displayName} ships a weekend project with a team, it appears here.`}
-      />
-    </section>
-  );
+/**
+ * Shipped projects on a public profile (feature 9). `userId` is only used on the
+ * server to load the list; it is never passed to a client component.
+ */
+export function ShippedProjects({ userId }: { userId: string }) {
+  return <ShippedProjectsSection userId={userId} />;
 }

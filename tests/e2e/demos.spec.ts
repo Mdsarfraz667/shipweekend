@@ -8,6 +8,8 @@ import { uniqueUsername } from "./helpers";
 /** `next dev` compiles a route on its first request; under load that can take most of a test's budget. */
 const COMPILE_TIMEOUT = 120_000;
 const NAVIGATION_TIMEOUT = 30_000;
+/** Per-attempt budget while a lazy screenshot may be swapped for its placeholder under our feet. */
+const SWAP_RETRY_TIMEOUT = 5_000;
 
 test.beforeAll(async ({ request }) => {
   test.setTimeout(COMPILE_TIMEOUT * 2);
@@ -122,8 +124,14 @@ test("a broken screenshot URL shows the placeholder", async ({ page, db }) => {
   const seeded = await seedShippedDemo(db, { screenshotUrl: "https://screenshot.invalid/broken.png" });
   await page.goto(`/demos/${seeded.demoId}`);
   const placeholder = page.getByTestId("screenshot-placeholder");
-  await placeholder.or(page.getByRole("img", { name: `Screenshot of ${seeded.title}` })).first().scrollIntoViewIfNeeded();
-  await expect(placeholder).toBeVisible();
+  // The <img> is lazy: it only fails (and is swapped for the placeholder) once it nears the
+  // viewport, so scrolling it in is what triggers the swap. The element being scrolled can
+  // therefore be detached mid-scroll; retry the scroll until the placeholder is showing.
+  const screenshotOrPlaceholder = placeholder.or(page.getByRole("img", { name: `Screenshot of ${seeded.title}` })).first();
+  await expect(async () => {
+    await screenshotOrPlaceholder.scrollIntoViewIfNeeded({ timeout: SWAP_RETRY_TIMEOUT });
+    await expect(placeholder).toBeVisible({ timeout: SWAP_RETRY_TIMEOUT });
+  }).toPass({ timeout: NAVIGATION_TIMEOUT });
   await expect(page.getByRole("img", { name: `Screenshot of ${seeded.title} (no screenshot available)` })).toBeVisible();
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", "https://screenshot.invalid/broken.png");
 });

@@ -1,12 +1,12 @@
+import { ParticipationSection } from "@/components/participation";
+
 /**
- * PLACEHOLDER — filled by the participation feature (10) at integration.
+ * Participation block of the team page (feature 10).
  *
  * Contract: receives `{ teamId }`, loads what it needs itself, and returns either
- * null (nothing to show) or a complete `<section>` with its own "Participation"
- * heading (h2, like the other team page sections). The team page mounts it at the
- * bottom unconditionally, so returning null leaves no empty heading behind.
+ * null (non-member, signed out or unknown team) or a complete `<section>` with its
+ * own "Who took part?" h2. confirmParticipation enforces every rule on the server.
  */
 export async function ParticipationSlot({ teamId }: { teamId: string }) {
-  void teamId;
-  return null;
+  return <ParticipationSection teamId={teamId} />;
 }
