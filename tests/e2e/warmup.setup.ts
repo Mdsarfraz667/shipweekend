@@ -8,12 +8,14 @@ const PUBLIC_ROUTES = [
   "/settings/profile",
   "/demos",
   "/demos/warmup-unknown-id",
+  "/ideas",
+  "/ideas/warmup-unknown-id",
   "/teams/warmup-unknown-id",
   "/u/warmup-unknown-user",
 ] as const;
 
 /** Routes that only render fully for a signed-in user (the proxy redirects signed-out visitors). */
-const SIGNED_IN_ROUTES = ["/settings/profile", "/onboarding"] as const;
+const SIGNED_IN_ROUTES = ["/settings/profile", "/onboarding", "/ideas/new"] as const;
 
 // `next dev` compiles routes on first request. Compile the shared routes once,
 // before the parallel projects start, so tests do not race the compiler.
