@@ -1,5 +1,20 @@
 # ShipWeekend — Progress
 
+> **Secrets check, 2026-12-22 ~03:10 — action for the owner: regenerate the GitHub OAuth client secret.**
+> - Git history: **no real secret was ever committed.** Every branch and every commit was
+>   searched for the exact client ID, client secret and AUTH_SECRET from `.env`, and for
+>   GitHub token/client-id patterns: zero matches. `.env` is not tracked.
+> - `.env.example` on disk **still contained the real client ID and client secret** when
+>   checked (an uncommitted edit; the placeholder replacement had not reached the file).
+>   The orchestrator restored the committed placeholder version. It now holds
+>   placeholders only.
+> - While checking, the orchestrator printed `.env.example` expecting placeholders, so the
+>   real client ID and secret were shown in this Claude Code session's output and are in
+>   its local transcript file under `~/.claude/projects/`. They were not sent anywhere
+>   else, logged by the app, or committed. Because they were displayed, treat the client
+>   secret as exposed and regenerate it in GitHub (OAuth app -> "Generate a new client
+>   secret"), then update `.env`.
+
 Resume rule: on "continue", read docs/PLAN.md, this file, docs/DECISIONS.md, docs/BLOCKED.md
 and `git log`, then pick up at "In progress" / "Next". Do not redo merged work.
 
@@ -20,11 +35,11 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 3 | GitHub experience gate | in progress | feat/03-gate | — |
 | 4 | Post / edit / close idea | in progress | feat/04-ideas | — |
 | 5 | Browse, filter, paginate ideas | in progress | feat/04-ideas | — |
-| 6 | Join requests + team-limit race test | not started | — | — |
-| 7 | Team page | not started | — | — |
-| 8 | Demo submission | not started | — | — |
-| 9 | Gallery + shipped projects on profiles | not started | — | — |
-| 10 | Participation + reliability score | not started | — | — |
+| 6 | Join requests + team-limit race test | in progress (service, components, race test; page wiring in the integration step) | feat/06-join | — |
+| 7 | Team page | in progress | feat/07-team | — |
+| 8 | Demo submission | in progress | feat/08-demos | — |
+| 9 | Gallery + shipped projects on profiles | in progress | feat/08-demos | — |
+| 10 | Participation + reliability score | **merged** (service, formula, components, 40 tests); mounting on team page and profile is in the integration step — components not yet rendered in a browser | feat/10-participation | 9f1bd10 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | not started | — | — |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -56,16 +71,41 @@ DECISIONS.md; nothing from the "do not build" list (webhooks, matching, live upd
 chat, video, code editor, payments). Docker is not installed on this machine, so
 PostgreSQL is the local Homebrew server rather than Docker Compose.
 
-## Planned waves (after foundation is merged)
+## Plan from here
 
-Parallel only where files do not overlap; the whole schema lands in the foundation so no
-later wave needs a migration. Any schema change found necessary later is done alone.
+Owner raised the limit to 10 parallel subagents (drop back to 3 if the machine slows or
+tests fail from load). All subagents run on Opus (D-008).
 
-- Wave A (3 parallel): 2 profile · 3 gate · 4+5 ideas (post/edit/close + browse)
-- Wave B (3 parallel): 6 join requests + race test · 7 team page · 8+9 demo + gallery
-- Wave C (2 parallel): 10 participation + reliability · 11a seed + README + docs
-- Wave D (1): 11b a11y/responsive pass, full-flow Playwright at phone and desktop widths,
-  secret scan, final verification output pasted below.
+- Wave A+B (7 parallel, running since 02:55-03:00, worktrees in `.worktrees/`):
+  profile · gate · ideas (4+5) · join · teams · demos (8+9) · participation.
+  Each owns a disjoint set of files; none changes the schema.
+- Integration step (one subagent, after those are merged): mount GatePanel on
+  /settings/profile, JoinSection on /ideas/[id], DemoSection and ParticipationSection on
+  /teams/[id], ShippedProjects and ReliabilityCard on /u/[username]; landing page lists
+  latest ideas and demos; Playwright for the join and participation flows.
+- Feature 11 (after integration): seed script, README, docs/SETUP_FOR_HUMAN.md,
+  docs/INTERVIEW_NOTES.md (from docs/notes/*), a11y + responsive pass, full-flow
+  Playwright at phone and desktop widths, secret scan, final output pasted below.
+
+## After DEFINITION OF DONE (owner instruction, 2026-12-22 ~03:00) — do not stop
+
+1. `git tag v1-core` on the finished state. Never rewrite or delete that tag.
+2. One hardening pass: a fresh subagent reviews the whole app for missing server-side
+   permission checks, unvalidated input and untested paths. Fix real bugs only, each
+   with a test.
+3. New features, one at a time, in this order: (a) explainable teammate matching by
+   skills, level and timezone; (b) GitHub webhook handler for repo activity on the team
+   page, signature-checked, tested with mocked payloads; (c) live team updates on the
+   team page; (d) own ideas, e.g. notifications for join requests, idea search, weekend
+   countdown and reminders, owner dashboard, shareable demo cards.
+4. Never build: built-in chat, video calls, a code editor, payments.
+5. Per feature: short spec in docs/FEATURES.md (what, why chosen, how tested) BEFORE
+   building; an Opus subagent on its own branch; merge only if lint, type-check, full
+   test suite, Playwright and production build pass and no existing test was weakened
+   or deleted; after 3 failed attempts abandon the branch, note it in docs/BLOCKED.md,
+   pick the next.
+6. Schema changes one at a time, with a migration, never in parallel.
+7. Update this file and the README after each merge. Keep going until the owner replies.
 
 ## Log
 
@@ -80,6 +120,13 @@ later wave needs a migration. Any schema change found necessary later is done al
   Test sign-in is registered only when ENABLE_TEST_LOGIN=true and NODE_ENV != production.
   Not verified: real GitHub OAuth (B-001); the CI workflow has never run on GitHub.
   Wave A started in .worktrees/{profile,gate,ideas}.
+
+- 2026-12-22 03:15 — Feature 10 merged (9f1bd10). Orchestrator read the service, action
+  and pure formula; confirmer always comes from the session; membership read from the
+  database; duplicate race mapped to CONFLICT. Re-ran on branch and on main: lint 0,
+  type-check 0, vitest 139/139, build 0, Playwright 16 passed / 1 skipped.
+  Playwright took 2.2 min instead of 12 s because six other subagents were running
+  tests at the same time — slow, but no failures from load so far.
 
 ## Verification output
 
