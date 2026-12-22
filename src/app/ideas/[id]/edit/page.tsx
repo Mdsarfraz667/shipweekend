@@ -22,6 +22,7 @@ export default async function EditIdeaPage({ params }: PageProps<"/ideas/[id]/ed
   if (!isEditable(idea)) {
     return (
       <EmptyState
+        headingLevel={1}
         title="This idea can no longer be edited"
         description="It is closed, or its team has already started."
         action={<ButtonLink href={`/ideas/${idea.id}`}>Back to the idea</ButtonLink>}

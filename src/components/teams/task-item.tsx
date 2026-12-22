@@ -57,7 +57,7 @@ export function TaskItem({ teamId, task, members }: TaskItemProps) {
             id={selectId}
             name="assigneeId"
             defaultValue={task.assigneeId ?? ""}
-            className="min-h-9 text-sm"
+            className="text-sm"
           >
             <option value="">Nobody</option>
             {members.map((m) => (

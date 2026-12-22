@@ -82,15 +82,14 @@ export function ProfileForm({ initialValues, timeZones, intent, next, submitLabe
         </div>
       ) : null}
 
-      {state.status === "success" ? (
-        <p
-          key={state.savedAt}
-          role="status"
-          className="rounded-lg border border-success bg-success-soft p-4 font-semibold text-success"
-        >
-          {state.message}
-        </p>
-      ) : null}
+      {/* Always rendered, so screen readers announce the message when it appears (and on every save). */}
+      <div role="status">
+        {state.status === "success" ? (
+          <p key={state.savedAt} className="rounded-lg border border-success bg-success-soft p-4 font-semibold text-success">
+            {state.message}
+          </p>
+        ) : null}
+      </div>
 
       <p id="profile-required-note" className="text-sm text-ink-muted">
         Fields marked <span aria-hidden="true">*</span>

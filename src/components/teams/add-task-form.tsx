@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
-import { Field, Input, Select, SubmitButton } from "@/components/ui";
+import { useActionState, useRef } from "react";
+import { Field, Input, Select, SubmitButton, useFocusFirstInvalid } from "@/components/ui";
 import { TEAM_LIMITS } from "@/config/teams";
 import { addTaskAction } from "@/server/actions/teams";
 import { FormMessage, INITIAL_FORM_STATE } from "./form-message";
@@ -13,11 +13,13 @@ type AddTaskFormProps = { teamId: string; members: MemberOption[] };
 /** Members only. React clears the form after a successful add; on error the input is echoed back. */
 export function AddTaskForm({ teamId, members }: AddTaskFormProps) {
   const [state, formAction] = useActionState(addTaskAction, INITIAL_FORM_STATE);
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusFirstInvalid(formRef, state);
   return (
-    <form action={formAction} className="space-y-3" noValidate>
+    <form ref={formRef} action={formAction} className="space-y-3" noValidate>
       <input type="hidden" name="teamId" value={teamId} />
       <div className="grid gap-3 sm:grid-cols-[1fr_14rem]">
-        <Field id="new-task-title" label="New task" error={state.fieldErrors?.title}>
+        <Field id="new-task-title" label="New task" error={state.fieldErrors?.title} required>
           {(p) => (
             <Input
               {...p}

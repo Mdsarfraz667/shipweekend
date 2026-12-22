@@ -46,6 +46,53 @@ export async function expectNoSeriousAxeViolations(page: Page): Promise<void> {
   expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 }
 
+/** Fails on an axe violation of ANY impact (WCAG 2.0/2.1 A and AA rules, plus 2.2 AA such as target-size). */
+export async function expectNoAxeViolations(page: Page, where = page.url()): Promise<void> {
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  const found = results.violations.map(
+    (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+  );
+  expect(found, `axe violations on ${where}`).toEqual([]);
+}
+
+/**
+ * Page structure: `lang`, a title matching `title`, the landmarks (header, labelled
+ * main navigation, main, footer), exactly one h1, and no skipped heading level.
+ */
+export async function expectPageStructure(page: Page, title: RegExp): Promise<void> {
+  await expect(page).toHaveTitle(title);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("banner")).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(1);
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(page.getByRole("contentinfo")).toHaveCount(1);
+  const levels = await page
+    .locator("h1, h2, h3, h4, h5, h6")
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((node) => (node as HTMLElement).offsetParent !== null || node.classList.contains("sr-only"))
+        .map((node) => Number(node.tagName.slice(1))),
+    );
+  expect(levels.filter((level) => level === 1), `h1 count, outline ${levels.join(",")}`).toHaveLength(1);
+  expect(levels[0], `first heading, outline ${levels.join(",")}`).toBe(1);
+  for (let i = 1; i < levels.length; i++) {
+    expect(levels[i] - levels[i - 1], `heading order ${levels.join(",")}`).toBeLessThanOrEqual(1);
+  }
+}
+
+/** The focused element shows a visible focus indicator (an outline of at least 2px, or a ring). */
+export async function expectVisibleFocus(page: Page): Promise<void> {
+  const focus = await page.evaluate(() => {
+    const element = document.activeElement as HTMLElement | null;
+    if (!element || element === document.body) return { ok: false, what: "nothing focused" };
+    const style = getComputedStyle(element);
+    const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+    const ring = style.boxShadow !== "none";
+    return { ok: outline || ring, what: element.outerHTML.slice(0, 120) };
+  });
+  expect(focus.ok, `visible focus indicator on ${focus.what}`).toBe(true);
+}
+
 /** The page must not scroll sideways at the current viewport width. */
 export async function expectNoHorizontalScroll(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

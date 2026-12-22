@@ -1,5 +1,9 @@
 # 11a — Integration part A: mounting the built features
 
+> **Update 2026-12-23 (11d):** the last limitation below ("`/ideas` … has no route on this
+> branch") no longer applies: the ideas branch is merged, and `/ideas`, `/ideas/new`,
+> `/ideas/[id]` and `/ideas/[id]/edit` exist on `main`.
+
 Features 3 (gate), 8 (demo), 9 (gallery / shipped projects) and 10 (participation /
 reliability) were built as self-contained server components behind placeholder
 "slots". This step mounts them, fixes the sign-in "no destination" heuristic, adds

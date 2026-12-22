@@ -17,14 +17,14 @@ export function IdeaCard({ idea }: { idea: IdeaCardData }) {
       <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">
         <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
       </p>
-      <h2 id={titleId} className="text-lg leading-snug">
+      <h2 id={titleId} className="text-lg leading-snug [overflow-wrap:anywhere]">
         <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">
           {idea.title}
         </Link>
       </h2>
       <p className="text-sm text-ink-muted">{excerpt(idea.problem)}</p>
       <StackTags stack={idea.stack} label={`Stack for ${idea.title}`} />
-      <dl className="mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      <dl className="mt-auto grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="font-semibold">Open roles</dt>
         <dd>{idea.openRoles.length > 0 ? idea.openRoles.join(", ") : "None — team is full"}</dd>
         <dt className="font-semibold">Team</dt>

@@ -10,6 +10,7 @@ export type FieldControlProps = {
   id: string;
   "aria-describedby"?: string;
   "aria-invalid"?: true;
+  "aria-required"?: true;
 };
 
 type FieldProps = {
@@ -50,6 +51,7 @@ export function Field({ id, label, hint, error, required, className, children }:
         id,
         ...(describedBy ? { "aria-describedby": describedBy } : {}),
         ...(errorId ? { "aria-invalid": true as const } : {}),
+        ...(required ? { "aria-required": true as const } : {}),
       })}
       {hint ? (
         <p id={hintId} className="text-sm text-ink-muted">

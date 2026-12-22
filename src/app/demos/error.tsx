@@ -7,6 +7,7 @@ export default function DemosError({ error, retry }: { error: unknown; retry: ()
   const digest = error instanceof Error && "digest" in error ? String(error.digest) : null;
   return (
     <ErrorState
+      headingLevel={1}
       title="The demos could not be loaded"
       description={
         <>

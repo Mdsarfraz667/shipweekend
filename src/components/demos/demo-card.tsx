@@ -20,7 +20,7 @@ export function DemoCard({ demo }: { demo: DemoView }) {
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
           Weekend of {formatWeekend(demo.weekendDate)}
         </p>
-        <h2 id={headingId} className="text-lg leading-snug">
+        <h2 id={headingId} className="text-lg leading-snug [overflow-wrap:anywhere]">
           <Link href={`/demos/${demo.id}`} className="text-ink no-underline hover:underline">
             {demo.title}
           </Link>

@@ -7,3 +7,4 @@ export { Input, Select, Textarea, controlClasses } from "./input";
 export { Pagination, pageWindow } from "./pagination";
 export { EmptyState, ErrorState, Skeleton } from "./states";
 export { SubmitButton } from "./submit-button";
+export { useFocusFirstInvalid } from "./use-focus-first-invalid";

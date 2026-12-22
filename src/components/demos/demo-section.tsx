@@ -78,7 +78,7 @@ function DemoSectionBody({
       {demo ? (
         <DemoSummary demo={demo} />
       ) : editability === "not-member" ? (
-        <EmptyState title="No demo yet" description="The team has not published a demo." className="py-8" />
+        <EmptyState headingLevel={3} title="No demo yet" description="The team has not published a demo." className="py-8" />
       ) : null}
     </div>
   );

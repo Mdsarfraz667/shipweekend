@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
-import { Field, Input, SubmitButton, Textarea } from "@/components/ui";
+import { useActionState, useRef } from "react";
+import { Field, Input, SubmitButton, Textarea, useFocusFirstInvalid } from "@/components/ui";
 import { DEMO_LIMITS } from "@/config/demos";
 import { submitDemoAction, type DemoFormState, type DemoFormValues } from "@/server/actions/demos";
 
@@ -21,13 +21,15 @@ const EMPTY_VALUES: DemoFormValues = { liveUrl: "", repoUrl: "", description: ""
 /** Submit / edit form for the team's demo. Validation and permissions live on the server. */
 export function DemoForm({ teamId, initial, demoId }: DemoFormProps) {
   const [state, formAction] = useActionState(submitDemoAction, INITIAL_STATE);
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusFirstInvalid(formRef, state);
   const values = state.values ?? initial ?? EMPTY_VALUES;
   const errors = state.fieldErrors ?? {};
   const savedDemoId = state.demoId ?? demoId;
   const isEdit = Boolean(initial) || state.status === "success";
 
   return (
-    <form action={formAction} noValidate className="space-y-5" aria-describedby="demo-form-note">
+    <form ref={formRef} action={formAction} noValidate className="space-y-5" aria-describedby="demo-form-note">
       <input type="hidden" name="teamId" value={teamId} />
       <p id="demo-form-note" className="text-sm text-ink-muted">
         Links must start with https://. Any team member can edit the demo until the weekend closes (Monday 00:00 UTC).
@@ -73,11 +75,12 @@ export function DemoForm({ teamId, initial, demoId }: DemoFormProps) {
           {state.message}
         </p>
       ) : null}
-      {state.status === "success" && state.message ? (
-        <p role="status" className="rounded-md bg-success-soft px-3 py-2 text-sm font-medium text-success">
-          {state.message}
-        </p>
-      ) : null}
+      {/* Always rendered, so screen readers announce the message when it appears. */}
+      <div role="status">
+        {state.status === "success" && state.message ? (
+          <p className="rounded-md bg-success-soft px-3 py-2 text-sm font-medium text-success">{state.message}</p>
+        ) : null}
+      </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <SubmitButton pendingLabel="Saving…">{isEdit ? "Save changes" : "Submit demo"}</SubmitButton>
