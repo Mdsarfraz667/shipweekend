@@ -484,3 +484,65 @@ are the last line of defence.**
   `pg_stat_activity` too early). Fixed on `main` (`b1a1a39`: it now waits until it sees a
   backend waiting on the `FOR UPDATE` lock); only a handful of runs have been observed
   since, not a long soak.
+
+## 15. Idea search and weekend countdown (F-15)
+
+**What.** A Search field on `/ideas` (`q` in the URL) that matches every word against the
+title, the problem or a stack tag, and a plain-words countdown ("Starts in 3 days",
+"Weekend in progress: 1 day 5 hours left", "Ended 2 days ago") on idea cards, the idea
+page and the team page, plus "Demo due in …" for a started team without a demo.
+
+**Decisions.**
+
+- Search lives inside `browseWhere`, so the list, the count and the pages use one `where`
+  and cannot disagree; the D-017 rule (only ideas that can still take a teammate) applies
+  to search results for free.
+- Per word: `ILIKE '%word%'` on title and problem with `%`, `_` and `\` escaped
+  (`escapeLike`), OR the lower-cased word equal to a stack tag (`stack @> ARRAY[…]`,
+  served by GIN(stack)). Words are ANDed. Tags are lower-cased on write, the same
+  invariant the `skill` filter relies on.
+- `q` is parsed with Zod with the other filters and never throws: trimmed, whitespace
+  collapsed, cut to 80 characters, first 5 words kept. A long paste is cut, not rejected,
+  so the user still gets results.
+- The countdown is a pure function `weekendCountdown(weekendDate, now)` called with
+  `deps.now()` on the server; unit-tested at every boundary (1 ms before and exactly at
+  Saturday 00:00 and Monday 00:00 UTC). The team page computes it in the same query as
+  `weekendOver`, so "Weekend over" and "Ended today" come from one instant.
+- Plain text next to the date, not a live region: it does not change while you read it.
+
+**Alternatives rejected.**
+
+- *Full-text `tsvector` + GIN now*: ranking and stemming are better, but it needs a
+  migration (a generated column and index), a language choice ("english" stems "invoices"
+  to "invoic" but mangles tech names like "next.js"), and two other branches were landing
+  at the same time with "no schema change" as the rule. It is the next step if the table
+  grows past what a sequential scan handles.
+- *Trigram index (`pg_trgm`)*: makes `ILIKE '%x%'` indexable, but also a migration and an
+  extension; the data set (upcoming open ideas) is small.
+- *Client-side ticking countdown*: it would need a client component, a hydration-safe
+  first render, and could tick past Monday 00:00 while the server still renders the forms
+  (or the reverse), contradicting the badge. A sentence correct at page load is enough for
+  a 48-hour event.
+- *Search-as-you-type*: a request per keystroke (or debouncing logic), results changing
+  under a screen reader user while they type, and it would not work without JavaScript.
+  The GET form is shareable and works everywhere.
+
+**Likely questions.**
+
+1. *Why not just `contains` on the stack array?* Prisma has no case-insensitive or
+   substring filter for `text[]`. `has` with the lower-cased word is exact and indexed;
+   tags are stored lower-cased, so it is case-insensitive in practice. Substring on tags
+   would need raw SQL (`EXISTS (SELECT 1 FROM unnest(stack) t WHERE t ILIKE …)`).
+2. *Is `q` safe against SQL injection?* Yes: Prisma sends it as a bound parameter; the only
+   special meaning left is LIKE's `%`/`_`/`\`, which `escapeLike` neutralises (tested:
+   `%` finds only "100%", `p_ain` does not match "Plain").
+3. *Is the user's text safe in the page?* It is rendered as React text (“…”), never as
+   HTML; a Playwright test searches for `<b>…</b>` and checks no `<b>` appears.
+4. *Why does Friday 23:30 say "Starts in less than an hour" and not "Starts tomorrow"?*
+   Because it is true and more useful; "Starts tomorrow" covers 1–24 hours before
+   Saturday 00:00 UTC.
+5. *What does someone in California see?* UTC, like every date in the app; the weekend's
+   boundaries are UTC everywhere in the rules (D-018), so the countdown matches what the
+   server will accept.
+6. *How would you scale search?* Add a generated `tsvector` column over title, problem and
+   stack with a GIN index, rank with `ts_rank`, and keep the same `q` parsing and URL.

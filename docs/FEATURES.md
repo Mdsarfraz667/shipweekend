@@ -190,4 +190,5 @@ is correct at page load and cannot disagree with the server's rules.
   pagination and filter changes; "Clear search"; countdown text visible on card, idea
   page and team page; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built: `q` search (ILIKE on title/problem, lower-cased tag match, words ANDed) inside `browseWhere`,
+and `src/lib/countdown.ts` sentences on cards, idea page and team page plus "Demo due in …"; no schema change (D-023).

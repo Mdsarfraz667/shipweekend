@@ -196,3 +196,34 @@ the idea takes requests (OPEN and FORMING), and incomplete profiles are sent to
 `/onboarding?next=…`, which is where the existing flow completes a profile.
 Rejected: a weighted numeric score, ranking or filtering the list by fit, and embedding or
 LLM matching (see docs/INTERVIEW_NOTES.md §12).
+
+## D-023 Search is ILIKE inside `browseWhere`; the countdown is a pure server-side sentence
+
+F-15. **Search.** `q` is parsed with the other browse filters (`src/lib/ideas-filters.ts`):
+whitespace collapsed, cut to 80 characters (not rejected), first 5 words kept
+(`SEARCH_MAX_LENGTH`, `SEARCH_MAX_WORDS` in `src/config/ideas.ts`). In `browseWhere` each
+word becomes `title ILIKE %word% OR problem ILIKE %word% OR stack @> ARRAY[lower(word)]`
+(wildcards escaped with `escapeLike`), and the words are ANDed. Stack tags are lower-cased
+on every write (`normaliseStack`), so the lower-cased exact tag match is case-insensitive
+and keeps the GIN(stack) operator, exactly like the `skill` filter (whose behaviour is
+unchanged). Because the search is part of the same `where`, list, count and pages agree,
+and the D-017 browse rule still applies. A tag is matched whole: "next" finds "next.js"
+only through the title or problem; a multi-word tag ("react native") is not matched by
+its words. No schema change: at this size a sequential scan over upcoming open ideas is
+fine. **Countdown.** `weekendCountdown(weekendDate, now)` in `src/lib/countdown.ts`, called
+with `deps.now()` on the server (the team page computes it in `getTeamPage` from the same
+instant as `weekendOver`; `/ideas` pins one instant for the list and every card). Rules:
+more than 24 h before Saturday 00:00 UTC "Starts in N days" (rounded up); 1–24 h "Starts
+tomorrow"; under 1 h "Starts in less than an hour"; during "Weekend in progress: X left"
+(time to Monday 00:00 UTC, rounded down, zero units dropped, under 1 h "less than an
+hour"); from Monday 00:00 UTC "Ended today" / "Ended yesterday" / "Ended N days ago" by
+UTC calendar day. "Starts today" from the F-15 sketch is never produced: in UTC the
+weekend starts at the first instant of Saturday, so there is no "today" before it.
+A closed idea shows no countdown unless it is "Ended …". A started team without a demo
+also sees "Demo due in X (Monday 00:00 UTC)" until the weekend closes.
+Rejected: a `tsvector` column with a GIN index now (needs a migration and stemming
+decisions; the next step if the table grows), a `pg_trgm` index (also a migration),
+case-insensitive substring match on tags via raw SQL `unnest` (leaves Prisma's typed
+`where` and the GIN index for little gain), a ticking client clock (could disagree with
+the server's rules and with the badge, needs hydration care), search-as-you-type (a
+request per keystroke and focus/announcement problems; the GET form works without JS).
