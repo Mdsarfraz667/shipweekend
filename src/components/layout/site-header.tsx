@@ -60,7 +60,7 @@ export async function SiteHeader() {
                 className="flex min-h-11 items-center gap-2 rounded-md px-1 font-semibold text-ink no-underline hover:bg-sunken"
                 data-testid="current-user"
               >
-                <Avatar name={displayName} image={user.image} />
+                <Avatar name={user.name ?? displayName} image={user.image} />
                 <span className="max-w-[10rem] truncate">{displayName}</span>
               </Link>
               <form action={signOutAction}>
