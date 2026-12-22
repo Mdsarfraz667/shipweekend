@@ -1,12 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
 import { Avatar } from "@/components/layout/avatar";
 import { FitSummary } from "@/components/matching/fit-summary";
-import { Badge, Button, EmptyState } from "@/components/ui";
+import { Badge, EmptyState } from "@/components/ui";
 import type { MatchResult } from "@/lib/matching";
-import { acceptRequestAction, declineRequestAction, type DecisionState } from "@/server/actions/join-requests";
 import { formatDate } from "@/lib/format-date";
+import { RequestDecision } from "./request-decision";
 
 export type OwnerRequestView = {
   id: string;
@@ -26,8 +25,6 @@ export type OwnerRequestListProps = {
   /** Why each pending requester fits the role they asked for, by request id (F-12). */
   fits?: Record<string, MatchResult>;
 };
-
-const IDLE: DecisionState = { status: "idle" };
 
 function displayName(requester: OwnerRequestView["requester"]): string {
   return requester.name ?? requester.username ?? "Unknown developer";
@@ -79,11 +76,7 @@ function PendingRequest({
   request: OwnerRequestView;
   fit: MatchResult | null;
 }) {
-  const [acceptState, accept, accepting] = useActionState(acceptRequestAction.bind(null, request.id, ideaId), IDLE);
-  const [declineState, decline, declining] = useActionState(declineRequestAction.bind(null, request.id, ideaId), IDLE);
-  const busy = accepting || declining;
   const name = displayName(request.requester);
-  const error = [acceptState, declineState].find((s) => s.status === "error")?.message;
   const titleId = `join-request-${request.id}`;
 
   return (
@@ -108,35 +101,13 @@ function PendingRequest({
           ) : null}
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <form action={accept}>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={busy}
-            aria-label={accepting ? undefined : `Accept ${name} as ${request.role.name}`}
-            aria-describedby={error ? `${titleId}-error` : undefined}
-          >
-            {accepting ? "Accepting…" : "Accept"}
-          </Button>
-        </form>
-        <form action={decline}>
-          <Button
-            type="submit"
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            aria-label={declining ? undefined : `Decline ${name}`}
-          >
-            {declining ? "Declining…" : "Decline"}
-          </Button>
-        </form>
-      </div>
-      {error ? (
-        <p id={`${titleId}-error`} role="alert" className="mt-2 text-sm font-medium text-danger">
-          {error}
-        </p>
-      ) : null}
+      <RequestDecision
+        requestId={request.id}
+        ideaId={ideaId}
+        acceptLabel={`Accept ${name} as ${request.role.name}`}
+        declineLabel={`Decline ${name}`}
+        idPrefix={titleId}
+      />
     </li>
   );
 }

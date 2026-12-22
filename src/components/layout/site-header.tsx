@@ -16,6 +16,7 @@ const NAV: readonly NavItem[] = [
 ];
 
 const SIGNED_IN_NAV: readonly NavItem[] = [
+  { href: "/dashboard", label: "Dashboard" },
   { href: POST_IDEA_HREF, label: "Post an idea" },
   { href: "/settings/profile", label: "Profile" },
 ];

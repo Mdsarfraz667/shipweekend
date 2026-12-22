@@ -12,6 +12,7 @@ export function isProtectedPath(pathname: string): boolean {
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
     pathname === "/ideas/new" ||
+    pathname === "/dashboard" ||
     /^\/ideas\/[^/]+\/edit$/.test(pathname)
   );
 }

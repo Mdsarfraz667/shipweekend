@@ -130,3 +130,35 @@ export async function getRequesterFits(ideaId: string, viewerId: string): Promis
     ]),
   );
 }
+
+/**
+ * Batched getRequesterFits for the dashboard (F-14): the same owner-worded fit for many
+ * pending requests across the viewer's ideas, in one query. Requests that are not
+ * pending or whose idea `viewerId` does not own are skipped, so the result never
+ * describes someone else's requester.
+ */
+export async function getPendingRequesterFits(viewerId: string, requestIds: readonly string[]): Promise<RequesterFits> {
+  if (requestIds.length === 0) return {};
+  const requests = await db.joinRequest.findMany({
+    where: { id: { in: [...requestIds] }, status: "PENDING", idea: { ownerId: viewerId } },
+    select: {
+      id: true,
+      roleSlot: { select: { name: true } },
+      user: { select: MATCH_PROFILE_SELECT },
+      idea: { select: { stack: true, weekendDate: true, owner: { select: { experienceLevel: true, timezone: true } } } },
+    },
+  });
+
+  return Object.fromEntries(
+    requests.map((request) => [
+      request.id,
+      matchRole({
+        developer: request.user,
+        owner: request.idea.owner,
+        idea: request.idea,
+        role: request.roleSlot.name,
+        perspective: "owner",
+      }),
+    ]),
+  );
+}
