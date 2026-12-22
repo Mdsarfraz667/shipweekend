@@ -65,8 +65,8 @@ function SectionShell({ children }: { children: ReactNode }) {
 
 /**
  * "Open ideas" strip on the landing page: the first OPEN_IDEAS_COUNT ideas of the
- * unfiltered browse list (open, weekend today or later, soonest first), from the same
- * query as /ideas. Empty and error states render in place; errors are logged on the server.
+ * unfiltered browse list (open idea, team still forming with an open role, weekend today
+ * or later, soonest first), from the same query as /ideas. Empty and error states render in place; errors are logged on the server.
  */
 export async function OpenIdeasSlot() {
   let ideas: IdeaCard[];
