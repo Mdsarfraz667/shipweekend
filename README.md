@@ -1,36 +1,258 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ShipWeekend
 
-## Getting Started
+ShipWeekend helps developers with proven GitHub experience build something together in
+one weekend. A developer who passes the GitHub experience gate (account at least 365 days
+old, at least 20 merged pull requests, at least 200 contributions in the last 12 months)
+posts an idea for an upcoming Saturday with up to three open roles. Other developers ask
+to join, and the owner accepts until the team is full (4 people including the owner). The
+team sets a goal, builds Saturday and Sunday, publishes a demo in a public gallery, and
+afterwards teammates confirm who took part. Those answers become a reliability score on
+each public profile.
 
-First, run the development server:
+Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
+PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
+local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
+
+## Prerequisites
+
+- **Node.js 22** (CI uses 22; `node --version`).
+- **pnpm 12** (the version is pinned in `package.json` → `packageManager`; `corepack enable` picks it up).
+- **PostgreSQL 16** running locally, with a role that may create databases. The project
+  was built against Homebrew PostgreSQL 16 on `localhost:5432` (`brew install postgresql@16`,
+  `brew services start postgresql@16`).
+- **Docker is not used.** There is no Docker Compose file; the database is a normal local
+  PostgreSQL server. (CI uses a `postgres:16` service container that GitHub Actions starts.)
+- A GitHub account, only if you want the real GitHub sign-in. Local development works
+  without one (see "Signing in locally").
+
+## Setup from a fresh clone
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+# 1. Get the code
+git clone <repo-url> shipweekend
+cd shipweekend
+
+# 2. Environment file: copy the template, then edit the values (see the table below)
+cp .env.example .env
+#    at minimum set DATABASE_URL, TEST_DATABASE_URL and AUTH_SECRET:
+openssl rand -base64 32        # paste the output as AUTH_SECRET in .env
+
+# 3. Create the two databases (names must match DATABASE_URL and TEST_DATABASE_URL)
+createdb shipweekend_dev
+createdb shipweekend_test       # optional: the Vitest setup creates it if missing
+
+# 4. Install dependencies (postinstall runs `prisma generate` into src/generated/prisma)
+pnpm install
+
+# 5. Apply the migrations to the development database
+pnpm db:deploy
+
+# 6. Load development data (safe to run again; see "Seed data")
+pnpm db:seed
+
+# 7. Start the app on http://localhost:3000
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`pnpm db:migrate` (`prisma migrate dev`) is only needed when you change
+`prisma/schema.prisma` and want to create a new migration; `pnpm db:deploy` applies the
+existing ones without prompting.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+All variables live in `.env` (never committed; `.env.example` holds placeholders only).
+The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
+`prisma.config.ts`.
 
-## Learn More
+| Name | What it is for | Required? | Example (placeholder) |
+|---|---|---|---|
+| `DATABASE_URL` | PostgreSQL connection used by the app and every `pnpm db:*` script. | Yes | `postgresql://postgres:postgres@localhost:5432/shipweekend_dev` |
+| `TEST_DATABASE_URL` | Base database for Vitest. Inside a git worktree `.worktrees/<name>` the tests use `<db>_<name>`; Playwright uses `<db>_e2e[_<name>]`. Tests wipe these databases. | Yes for tests | `postgresql://postgres:postgres@localhost:5432/shipweekend_test` |
+| `AUTH_SECRET` | Signs and encrypts the Auth.js session cookie (JWT). | Yes | output of `openssl rand -base64 32` |
+| `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
+| `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-id` |
+| `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
+| `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored when `NODE_ENV=production`. | No (default off) | `true` |
+| `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
+| `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
+| `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
+| `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
+| `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
+| `CI` | Set by GitHub Actions; Playwright then retries once and forbids `test.only`. | Set automatically | — |
 
-To learn more about Next.js, take a look at the following resources:
+## Signing in locally
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Without GitHub: the test sign-in
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+With `ENABLE_TEST_LOGIN="true"` and `GITHUB_API_MODE="mock"` in `.env`, `/signin` shows a
+"Test sign-in" form under the GitHub button: type a username and choose a gate result
+(passes / fails / not checked). It creates the user if needed, or signs you in as the
+existing user with that username, and writes fixture gate numbers for the result you
+chose. The seeded users (`seed-ana`, `seed-hugo`, …) work here: pick the gate option that
+matches the user.
 
-## Deploy on Vercel
+The test sign-in is **disabled whenever `NODE_ENV=production`**, whatever
+`ENABLE_TEST_LOGIN` says: the Auth.js Credentials provider is not registered, its
+`authorize` re-checks the flag, the form is not rendered, and `/dev/gate-preview` returns
+404 (`isTestLoginEnabled()` in `src/config/env.ts`, decision D-006). Because of that,
+Playwright runs against `next dev`, and the production build is checked separately with
+`pnpm build`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### With real GitHub
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.
+2. Homepage URL `http://localhost:3000`; **Authorization callback URL
+   `http://localhost:3000/api/auth/callback/github`**.
+3. Copy the Client ID into `AUTH_GITHUB_ID`, generate a client secret and put it in
+   `AUTH_GITHUB_SECRET`. Set `GITHUB_API_MODE="live"` (or remove it) to run the gate
+   against the real API.
+4. `pnpm dev`, open `/signin`, "Continue with GitHub".
+
+The app requests the scopes **`read:user user:email`** and nothing else (no `repo`): enough
+for the login, account creation date and contribution calendar. The token is stored in
+`Account.access_token`, read only on the server, and used only for the gate (see D-011 in
+`docs/DECISIONS.md`). Right after a GitHub sign-in the gate check runs in the background;
+`/settings/profile` shows the result.
+
+## Seed data
+
+`pnpm db:seed` (`prisma/seed.ts`, also run by `pnpm exec prisma db seed`) fills the
+development database with 11 users whose usernames start with `seed-` and seven ideas, one
+per stage: open with pending requests, open with one role filled, closed, forming with a
+goal, started and full (4 members, tasks, updates), shipped last weekend with a demo in the
+gallery, and a started team from two weekends ago with participation answers (so profiles
+show reliability scores). Dates are computed from the current time, so open ideas are
+always on an upcoming Saturday.
+
+It is idempotent: it deletes every `seed-` user (cascading to their ideas and teams) and
+recreates the same rows with the same ids. It refuses to run when `NODE_ENV=production` or
+when the connected database's name (`SELECT current_database()`) does not contain `dev`,
+`development`, `local` or `test` as a word. The summary it prints lists which usernames to
+try. Do not create real accounts whose username starts with `seed-`.
+
+## Tests and checks
+
+| Command | What it does |
+|---|---|
+| `pnpm lint` | ESLint, zero warnings allowed. |
+| `pnpm typecheck` | `next typegen` (route types) then `tsc --noEmit`. |
+| `pnpm test` | Vitest: unit tests and integration tests against a real PostgreSQL test database (created and migrated automatically; files run one at a time). |
+| `pnpm test tests/integration/seed.test.ts` | One file. `pnpm test -t "<name>"` runs tests by name. |
+| `pnpm exec playwright install chromium` | One-time browser download (into `node_modules`, because of `PLAYWRIGHT_BROWSERS_PATH=0`). |
+| `pnpm test:e2e` | Playwright, projects `desktop` and `phone`. Starts its own `next dev` on a separate port and database with test sign-in and mock GitHub. |
+| `pnpm test:e2e tests/e2e/auth.spec.ts --project=desktop` | One spec, one project. |
+| `bash scripts/race-loop.sh` | Runs the team-limit race test (`tests/integration/join-race.test.ts`) 20 times in a row and stops at the first failure. `RUNS=5 bash scripts/race-loop.sh` for fewer runs. |
+| `pnpm verify` | `lint` → `typecheck` → `test` → `build`. What must pass before a merge (Playwright is run separately). |
+| `pnpm build` / `pnpm start` | Production build / serve it. |
+
+Details on test databases, ports and factories: `docs/TESTING.md`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  B[Browser] -->|GET page| P["Pages: React Server Components<br/>src/app/**/page.tsx"]
+  B -->|form post| A["Server actions (thin)<br/>src/server/actions/*"]
+  PX["src/proxy.ts<br/>optimistic redirect for protected paths"] -.-> P
+  P --> Q["Queries (read only, explicit select)<br/>src/server/queries/*"]
+  A -->|"requireUser(): session user id"| AU["Auth.js v5<br/>src/auth.ts, JWT session"]
+  P -->|"getCurrentUser()"| AU
+  A -->|"service(actorId, input, deps)"| S["Services: Zod validation,<br/>permission checks, transactions<br/>src/server/services/*"]
+  S -->|"createIdea, requestToJoin"| G["GitHub gate<br/>src/server/gate/*<br/>24h cache in User columns"]
+  G --> GH["GitHub client (deps.github)<br/>live GraphQL or mock"]
+  GH -->|"user's OAuth token"| GHAPI[(api.github.com/graphql)]
+  S --> PR["Prisma 7 client + pg adapter<br/>src/server/db.ts"]
+  Q --> PR
+  AU -->|"Prisma adapter: User, Account"| PR
+  AU -->|OAuth| GHO[github.com OAuth]
+  PR --> DB[("PostgreSQL 16<br/>unique indexes, CHECK constraints,<br/>Team row lock")]
+```
+
+Where the rules live:
+
+- **Validation**: Zod schemas inside each service (`src/server/services/*`, shared pure
+  schemas in `src/lib/*`). Forms add HTML hints, but nothing the browser sends is trusted.
+- **Permissions**: in the services, using the actor id that the action takes from the
+  session. Membership, ownership and team status are read from the database on every
+  write. `src/proxy.ts` and hidden forms are conveniences, not security boundaries.
+- **The GitHub gate**: `requireEligibleDeveloper` (`src/server/gate/require.ts`) is called
+  by the `createIdea` and `requestToJoin` services.
+- **Last line of defence**: the database. `unique(roleSlotId)`, `unique(teamId, userId)`,
+  `unique(ideaId, userId)` on join requests, `unique(teamId, confirmerId, subjectId)`,
+  `CHECK (memberCount BETWEEN 1 AND 4)`, `CHECK (confirmerId <> subjectId)`.
+- **Services return a `Result`** (`src/server/result.ts`) for expected failures and take
+  `deps = { now, github }` so tests can pin the clock and fake GitHub.
+
+## Project layout
+
+```
+prisma/
+  schema.prisma          database schema (CHECK constraints are in the migration SQL)
+  migrations/            one migration: the whole schema (D-004)
+  seed.ts, seed/         development seed (guard, data, run)
+scripts/race-loop.sh     runs the race test 20 times
+src/
+  app/                   routes: /, /signin, /onboarding, /settings/profile, /u/[username],
+                         /ideas, /ideas/new, /ideas/[id], /ideas/[id]/edit, /teams/[id],
+                         /demos, /demos/[id], /dev/gate-preview (test sign-in only), /api/auth
+  auth.ts                Auth.js config (GitHub + test sign-in, JWT sessions)
+  proxy.ts               optimistic redirect for protected paths (Next 16 "proxy")
+  components/            UI by feature (ideas, join, teams, demos, gate, profile, ...) + ui/ primitives
+  config/                limits and constants (gate thresholds, team size, reliability, env flags)
+  lib/                   pure helpers (dates, filters, schemas, reliability formula)
+  server/
+    actions/             thin server actions: session → service → revalidate
+    services/            business rules and writes
+    queries/             reads for pages
+    gate/, github/       experience gate and GitHub clients (live, mock)
+    auth/                requireUser, test sign-in helpers
+    db.ts, deps.ts, result.ts
+  generated/prisma/      generated Prisma client (not committed)
+tests/
+  unit/, integration/    Vitest (integration tests use the real test database)
+  e2e/                   Playwright specs, helpers, worker-scoped pg pool fixture
+  factories.ts, setup/   test data factories, database setup and isolation
+docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
+                         SETUP_FOR_HUMAN, INTERVIEW_NOTES
+```
+
+## Key trade-offs
+
+| Decision | Chosen | Rejected | Why |
+|---|---|---|---|
+| 4-member limit under concurrent accepts | `SELECT … FROM "Team" … FOR UPDATE` in a READ COMMITTED transaction, re-check everything under the lock, then insert + increment `memberCount`; unique and CHECK constraints as backstop | SERIALIZABLE isolation with retries; advisory locks; optimistic `UPDATE … WHERE memberCount < 4`; constraints alone | The row lock queues all decisions for one team, so losers get a clear "That role was just filled." instead of retry loops (SERIALIZABLE) or raw constraint errors. Any `UPDATE "Team"` respects a row lock automatically, unlike an advisory lock on a made-up number. The optimistic counter protects the count but not the slot or the PENDING check. Proven by a race test (`join-race.test.ts`, 20 iterations, 20 runs). |
+| Sessions | JWT sessions, Prisma adapter still stores `User` and `Account` | Database sessions | Auth.js Credentials (needed for the test sign-in) only works with JWT. Every server-side check re-reads the user from the database, so a JWT for a deleted user counts as signed out. Cost: a session cannot be revoked before it expires. |
+| Error handling in services | Typed `Result` (`{ ok, data } \| { ok: false, error: { code, message } }`) for expected failures; unexpected errors are thrown | Throwing for everything; HTTP-style status codes | Expected failures (validation, gate, ownership, conflicts) are part of the contract and are tested directly against PostgreSQL without HTTP. Real bugs still throw and reach the error boundary instead of being disguised as a conflict. |
+| GitHub gate cache | Store numbers + result on `User`; reuse PASSED/FAILED for 24 h; GitHub errors become `ERROR`, which blocks but never fails | Checking on every request; keeping the old PASSED on error; turning errors into FAILED | Numbers change slowly and each check costs the user's rate limit. Rendering never waits for GitHub. An outage says nothing about experience, so it must not fail anyone, but it also must not let an expired token pass forever. |
+| Reliability score | `round(100 × (1 + Σ w·tookPart) / (2 + Σ w))`, a team counts only with ≥ 2 distinct teammates answering, a repeat teammate weighs 1/k | Plain average of yes votes; owner-only rating; self-report | Two friends cannot produce a score alone, one friend cannot outvote an honest "no", repeating the same friend adds little, and one perfect weekend gives 75–80, not 100. Cost: 2-person teams never count. (D-010) |
+| Demo screenshots | Plain `<img>` loaded by the visitor's browser, lazy, fixed 16:9 frame, `referrerPolicy="no-referrer"`, placeholder on error | `next/image` with a wildcard host; downloading and storing images | Screenshot hosts are arbitrary. `next/image` would make our server fetch any URL a user types (open proxy, SSRF risk). |
+| Test sign-in | Username-only Credentials provider, only when `ENABLE_TEST_LOGIN=true` **and** `NODE_ENV !== "production"` | A flag that also works in production builds | A production build cannot have it, even if the flag is set by mistake. Cost: Playwright runs against `next dev`, not the production build. (D-006) |
+| Tests and the database | Integration tests against a real PostgreSQL per checkout, emptied before each test; no database mocks | Mocking Prisma; SQLite | The rules that matter (row locks, unique/CHECK constraints, cascades, SQLSTATE translation) only exist in PostgreSQL. A mock would pass a broken race fix. Cost: tests need a local PostgreSQL and run file by file. |
+| ORM | Prisma 7.10 with `@prisma/adapter-pg` | Prisma 6 (older major); Prisma 8 RC | Newest stable release. The adapter uses a normal `pg.Pool`, and SQLSTATE codes are available on errors for the conflict translation. Cost: the client is ESM-only and generated into `src/generated`, so Playwright uses plain `pg` for test data. (D-003) |
+| Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |
+| Browse filters | Filters and page number in the URL, plain GET form (`next/form`), offset pagination | Client state + fetch; cursor pagination | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway. |
+| Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) |
+| Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
+
+All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
+
+## Known limits
+
+- **Real GitHub has not been exercised end to end** by the automated tests: sign-in and
+  the gate are tested with the test sign-in and a mocked GitHub client (see
+  `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
+  counts private repositories with `read:user` is unverified; most likely it does not.
+- **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
+- **Join form on the idea page**: on the commit this README was written on (from
+  `140821f`), the join service, race test and components are merged but the join section
+  is not yet mounted on `/ideas/[id]` (integration part B). Check `docs/PROGRESS.md`.
+- **No rate limiting** on server actions, apart from the 60-second cooldown on the gate
+  re-check.
+- **Reliability can be gamed by three colluding people** on one team, or one person with
+  several gate-passing GitHub accounts. Silence is never punished.
+- **Unknown team, demo or profile URLs return HTTP 200** with the not-found page and
+  `noindex`, because those routes stream from a `loading.tsx` before the lookup.
+- **Not built** (by design): webhooks, teammate matching, live updates, chat, video,
+  code editor, payments.
+- **No re-request** after a decline; one join request per user per idea, ever.
+- Light theme only.
