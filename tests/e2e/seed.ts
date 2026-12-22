@@ -159,3 +159,31 @@ export async function seedRoleSlot(pool: Pool, ideaId: string, name: string, pos
   ]);
   return slotId;
 }
+
+/** A join request from `userId` for one role slot of a seeded idea (PENDING unless told otherwise). */
+export async function seedJoinRequest(
+  pool: Pool,
+  options: { ideaId: string; roleSlotId: string; userId: string; message?: string },
+): Promise<string> {
+  const requestId = newId();
+  await pool.query(
+    `INSERT INTO "JoinRequest" (id, "ideaId", "roleSlotId", "userId", message, "createdAt")
+     VALUES ($1, $2, $3, $4, $5, ${UTC_NOW})`,
+    [requestId, options.ideaId, options.roleSlotId, options.userId, options.message ?? null],
+  );
+  return requestId;
+}
+
+/** A task on a seeded team, created by `createdById` (a member). */
+export async function seedTask(
+  pool: Pool,
+  options: { teamId: string; title: string; createdById: string; assigneeId?: string; done?: boolean },
+): Promise<string> {
+  const taskId = newId();
+  await pool.query(
+    `INSERT INTO "Task" (id, "teamId", title, "assigneeId", done, "createdById", "createdAt")
+     VALUES ($1, $2, $3, $4, $5, $6, ${UTC_NOW})`,
+    [taskId, options.teamId, options.title, options.assigneeId ?? null, options.done ?? false, options.createdById],
+  );
+  return taskId;
+}
