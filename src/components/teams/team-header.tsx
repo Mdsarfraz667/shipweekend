@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { toIsoDate } from "@/lib/dates";
 import type { TeamPage } from "@/server/queries/teams";
-import { STATUS_LABEL, STATUS_TONE, formatTimestamp, formatWeekendDate } from "./format";
+import { formatTimestamp, formatWeekendDate } from "@/lib/format-date";
+import { STATUS_LABEL, STATUS_TONE } from "./format";
 
 type TeamHeaderProps = { idea: TeamPage["idea"]; team: TeamPage["team"] };
 

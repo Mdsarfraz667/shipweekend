@@ -4,19 +4,6 @@ import { Badge, buttonClasses, cn } from "@/components/ui";
 import { isAllowedDemoUrl } from "@/config/demos";
 import type { DemoMember } from "@/server/queries/demos";
 
-const weekendFormat = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-/** "Sat 10 Jan 2026" (weekend dates are UTC calendar dates). */
-export function formatWeekend(date: Date): string {
-  return weekendFormat.format(date);
-}
-
 type ExternalLinkProps = {
   href: string;
   children: ReactNode;

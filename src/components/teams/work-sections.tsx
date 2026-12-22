@@ -2,7 +2,8 @@ import { Avatar } from "@/components/layout/avatar";
 import { EmptyState, cn } from "@/components/ui";
 import type { TeamPage } from "@/server/queries/teams";
 import { AddTaskForm, type MemberOption } from "./add-task-form";
-import { displayName, formatTimestamp } from "./format";
+import { formatTimestamp } from "@/lib/format-date";
+import { displayName } from "./format";
 import { PostUpdateForm } from "./post-update-form";
 import { TaskItem } from "./task-item";
 

@@ -8,7 +8,7 @@ import { OwnerControls } from "@/components/ideas/owner-controls";
 import { RoleSlotList } from "@/components/ideas/role-slot-list";
 import { StackTags } from "@/components/ideas/stack-tags";
 import { TeamSummary } from "@/components/ideas/team-summary";
-import { formatWeekend } from "@/lib/ideas-form";
+import { formatWeekendDate } from "@/lib/format-date";
 import { getCurrentUser } from "@/server/auth/session";
 import { getIdeaDetail, isEditable } from "@/server/queries/ideas";
 
@@ -33,7 +33,7 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
         <div className="flex flex-wrap items-center gap-3">
           <IdeaStatusBadge status={idea.status} />
           <p className="font-mono text-sm font-semibold text-ink-muted">
-            Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekend(idea.weekendDate)}</time>
+            Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
           </p>
         </div>
         <h1 id="idea-title" className="text-2xl sm:text-3xl">

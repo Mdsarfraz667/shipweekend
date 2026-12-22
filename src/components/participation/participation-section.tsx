@@ -1,4 +1,5 @@
 import { Badge, Card } from "@/components/ui";
+import { formatTimestamp } from "@/lib/format-date";
 import { getCurrentUser } from "@/server/auth/session";
 import { getConfirmationState, type ConfirmationTeammate } from "@/server/queries/participation";
 import { ConfirmParticipationForm } from "./confirm-participation-form";
@@ -6,16 +7,6 @@ import { ConfirmParticipationForm } from "./confirm-participation-form";
 type ParticipationSectionProps = {
   teamId: string;
 };
-
-const opensAtFormat = new Intl.DateTimeFormat("en-GB", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-  timeZoneName: "short",
-});
 
 function TeammateRow({ teamId, teammate }: { teamId: string; teammate: ConfirmationTeammate }) {
   return (
@@ -52,7 +43,7 @@ export async function ParticipationSection({ teamId }: ParticipationSectionProps
         ) : state.closedReason === "WEEKEND_NOT_OVER" ? (
           <p className="text-ink-muted">
             Confirming opens after the weekend, on{" "}
-            <time dateTime={state.opensAt.toISOString()}>{opensAtFormat.format(state.opensAt)}</time>.
+            <time dateTime={state.opensAt.toISOString()}>{formatTimestamp(state.opensAt)}</time>.
           </p>
         ) : state.teammates.length === 0 ? (
           <p className="text-ink-muted">You have no teammates to confirm.</p>

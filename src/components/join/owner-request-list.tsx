@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { Avatar } from "@/components/layout/avatar";
 import { Badge, Button, EmptyState } from "@/components/ui";
 import { acceptRequestAction, declineRequestAction, type DecisionState } from "@/server/actions/join-requests";
-import { formatJoinDate } from "./format";
+import { formatDate } from "@/lib/format-date";
 
 export type OwnerRequestView = {
   id: string;
@@ -86,7 +86,7 @@ function PendingRequest({ ideaId, request }: { ideaId: string; request: OwnerReq
             ) : null}
           </p>
           <p className="text-sm text-ink-muted">
-            wants <strong className="text-ink">{request.role.name}</strong> · {formatJoinDate(request.createdAt)}
+            wants <strong className="text-ink">{request.role.name}</strong> · {formatDate(request.createdAt)}
           </p>
           {request.message ? <p className="mt-2 whitespace-pre-line break-words">{request.message}</p> : null}
         </div>

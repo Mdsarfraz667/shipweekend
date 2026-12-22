@@ -1,18 +1,13 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui";
 import { GATE_THRESHOLDS } from "@/config/gate";
+import { formatTimestamp } from "@/lib/format-date";
 import { getCurrentUser } from "@/server/auth/session";
 import { getGateView, type GateStatus, type GateView } from "@/server/gate/check";
 import { qualifySentence } from "@/server/gate/evaluate";
 import { GateTable } from "./gate-table";
 import { RecheckButton } from "./recheck-button";
 import { VerifiedBadge } from "./verified-badge";
-
-const checkedAtFormat = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "UTC",
-});
 
 const BUTTON_LABELS: Record<GateStatus, string> = {
   UNCHECKED: "Check now",
@@ -26,7 +21,7 @@ function CheckedAt({ date }: { date: Date | null }) {
   return (
     <>
       {" "}
-      Checked <time dateTime={date.toISOString()}>{checkedAtFormat.format(date)} UTC</time>.
+      Checked <time dateTime={date.toISOString()}>{formatTimestamp(date)}</time>.
     </>
   );
 }

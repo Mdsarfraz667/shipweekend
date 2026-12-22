@@ -3,7 +3,8 @@
 import { useActionState, useRef, useState } from "react";
 import { Field, Input, Select, SubmitButton, Textarea, useFocusFirstInvalid } from "@/components/ui";
 import { IDEA_LIMITS } from "@/config/ideas";
-import { IDEA_FORM_FIELDS, formatWeekend } from "@/lib/ideas-form";
+import { formatWeekendDate } from "@/lib/format-date";
+import { IDEA_FORM_FIELDS } from "@/lib/ideas-form";
 import type { IdeaFormState } from "@/server/actions/ideas";
 import { RoleSlotsFieldset, type RoleRow } from "./role-slots-fieldset";
 
@@ -132,7 +133,7 @@ export function IdeaForm({ action, initialValues, weekendOptions, submitLabel, p
             <option value="">Choose a Saturday</option>
             {options.map((iso) => (
               <option key={iso} value={iso}>
-                {formatWeekend(iso)}
+                {formatWeekendDate(iso)}
               </option>
             ))}
           </Select>

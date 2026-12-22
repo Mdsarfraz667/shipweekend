@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { truncateText } from "@/config/demos";
 import type { DemoView } from "@/server/queries/demos";
-import { DemoMembers, ExternalLink, StackTags, formatWeekend } from "./demo-parts";
+import { DemoMembers, ExternalLink, StackTags } from "./demo-parts";
+import { formatWeekendDate } from "@/lib/format-date";
 import { DemoScreenshot } from "./demo-screenshot";
 
 const CARD_DESCRIPTION_LENGTH = 180;
@@ -18,7 +19,7 @@ export function DemoCard({ demo }: { demo: DemoView }) {
       <DemoScreenshot src={demo.screenshotUrl} alt={`Screenshot of ${demo.title}`} />
       <div className="space-y-2">
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
-          Weekend of {formatWeekend(demo.weekendDate)}
+          Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
         <h2 id={headingId} className="text-lg leading-snug [overflow-wrap:anywhere]">
           <Link href={`/demos/${demo.id}`} className="text-ink no-underline hover:underline">

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getShippedProjectsForUser, type ShippedProject } from "@/server/queries/demos";
-import { ExternalLink, StackTags, formatWeekend } from "./demo-parts";
+import { ExternalLink, StackTags } from "./demo-parts";
+import { formatWeekendDate } from "@/lib/format-date";
 
 /** Presentational list of a user's shipped projects (for the public profile). */
 export function ShippedProjectsList({ projects }: { projects: ShippedProject[] }) {
@@ -19,7 +20,7 @@ export function ShippedProjectsList({ projects }: { projects: ShippedProject[] }
             <h3 className="text-base">
               <Link href={`/demos/${project.demoId}`}>{project.title}</Link>
             </h3>
-            <p className="font-mono text-xs text-ink-muted">{formatWeekend(project.weekendDate)}</p>
+            <p className="font-mono text-xs text-ink-muted">{formatWeekendDate(project.weekendDate)}</p>
           </div>
           <p className="mt-1 text-sm text-ink-muted">Role: {project.role}</p>
           <div className="mt-3">
