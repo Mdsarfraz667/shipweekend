@@ -278,3 +278,16 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   code editor, payments.
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
+
+## Owner dashboard (F-14)
+
+Signed-in users get a private page, **My weekend** (`/dashboard`, "Dashboard" in the
+header), that answers "what needs me now": pending join requests across all their ideas
+(oldest first, with the requester's fit and Accept / Decline right there, using the same
+server actions as the idea page), their ideas with the same state word as the idea badge,
+members "2 of 4" and pending count, their teams with stage, goal, tasks done, demo and one
+plain next-step sentence ("Set the goal", "Submit the demo before Monday 00:00 UTC",
+"Confirm who took part"), and their own requests still waiting. Lists are capped
+(`src/config/dashboard.ts`) with "and N more". Data: `src/server/queries/dashboard.ts`
+(filtered by the session user id); next step: `src/lib/next-step.ts` (pure, injected
+clock). See `docs/DECISIONS.md` D-022.

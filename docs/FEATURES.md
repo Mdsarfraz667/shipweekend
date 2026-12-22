@@ -147,4 +147,5 @@ the existing actions and revalidate the dashboard.
   dashboard, the member count changes; member sees the team and its next step;
   empty state for a fresh user; signed-out visit redirects to sign-in; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built on `feat/14-dashboard`: `/dashboard` ("My weekend") with pending requests (Accept/Decline via the
+existing actions, requester fit), my ideas, my teams with a next-step sentence, and my requests; see D-022.
