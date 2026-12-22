@@ -3,10 +3,12 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { Avatar } from "@/components/layout/avatar";
 import { Reliability } from "@/components/profile/reliability";
 import { ShippedProjects } from "@/components/profile/shipped-projects";
+import { VerifiedBadge } from "@/components/gate";
 import { Badge, ButtonLink, Card } from "@/components/ui";
 import { AVAILABILITY_LABELS, EXPERIENCE_LEVEL_LABELS, skillLabel } from "@/config/profile";
 import { getCurrentUser } from "@/server/auth/session";
 import { getPublicProfile, type PublicProfile } from "@/server/queries/profile";
+import { getProfileUserId } from "./profile-user-id";
 
 const AVATAR_SIZE = 96;
 const DESCRIPTION_MAX = 160;
@@ -59,7 +61,8 @@ export default async function PublicProfilePage({ params }: PageProps<"/u/[usern
   // GitHub logins are case-insensitive: one canonical URL per developer.
   if (profile.username !== username) permanentRedirect(`/u/${encodeURIComponent(profile.username)}`);
 
-  const viewer = await getCurrentUser();
+  const [viewer, userId] = await Promise.all([getCurrentUser(), getProfileUserId(profile.username)]);
+  if (!userId) notFound();
   const isOwner = viewer?.username === profile.username;
   const name = displayName(profile);
 
@@ -71,9 +74,9 @@ export default async function PublicProfilePage({ params }: PageProps<"/u/[usern
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-2xl break-words">{name}</h1>
             {profile.verified ? (
-              <Badge tone="success" data-testid="verified-badge">
-                <span aria-hidden="true">✓</span> Verified developer
-              </Badge>
+              <span data-testid="verified-badge" className="inline-flex">
+                <VerifiedBadge />
+              </span>
             ) : null}
           </div>
           <p className="font-mono text-sm text-ink-muted">@{profile.username}</p>
@@ -123,8 +126,8 @@ export default async function PublicProfilePage({ params }: PageProps<"/u/[usern
         </div>
       </section>
 
-      <ShippedProjects displayName={name} />
-      <Reliability />
+      <ShippedProjects userId={userId} />
+      <Reliability userId={userId} />
     </div>
   );
 }
