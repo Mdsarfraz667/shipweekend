@@ -301,13 +301,15 @@ async function acceptUnderLock(
   const request = await readRequestUnderLock(tx, requestId);
   if (!request) return err("NOT_FOUND", "That request does not exist.");
   if (request.idea.ownerId !== actorId) return err("FORBIDDEN", "Only the idea owner can accept requests.");
+  // Closing the idea and starting the team decline pending requests, so report those
+  // states first: "already started" tells the owner more than "already decided".
+  if (request.idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
+  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
   if (request.status !== "PENDING") {
     // A competing accept may have filled the slot and auto-declined this request a moment ago.
     const filledByOther = request.status === "DECLINED" && request.roleSlot.member !== null;
     return err("CONFLICT", filledByOther ? MESSAGES.slotFilled : "This request has already been decided.");
   }
-  if (request.idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
-  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
   if (request.roleSlot.ideaId !== request.ideaId) return err("RULE_VIOLATION", "That role does not belong to this idea.");
 
   // Count real rows as well as the counter, so a drifted counter can never let a 5th member in.
