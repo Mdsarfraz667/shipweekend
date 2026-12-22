@@ -18,22 +18,34 @@ export type RequestDecisionProps = {
 
 const IDLE: DecisionState = { status: "idle" };
 
+function reporting(action: () => Promise<DecisionState>, onSuccess: () => void): () => Promise<DecisionState> {
+  return async () => {
+    const state = await action();
+    if (state.status === "success") onSuccess();
+    return state;
+  };
+}
+
 /**
  * Accept / Decline for one pending join request. Calls the existing server actions
  * (src/server/actions/join-requests.ts), so the idea page and the dashboard share every
  * permission check, lock and rule; this component only renders the buttons and errors.
  */
 export function RequestDecision({ requestId, ideaId, acceptLabel, declineLabel, idPrefix, onDecided }: RequestDecisionProps) {
-  const [acceptState, accept, accepting] = useActionState(async () => {
-    const state = await acceptRequestAction(requestId, ideaId);
-    if (state.status === "success") onDecided?.("accepted");
-    return state;
-  }, IDLE);
-  const [declineState, decline, declining] = useActionState(async () => {
-    const state = await declineRequestAction(requestId, ideaId);
-    if (state.status === "success") onDecided?.("declined");
-    return state;
-  }, IDLE);
+  // Without onDecided the bound server actions are used as they are, so the forms also
+  // work before hydration (progressive enhancement, as the idea page always did). With
+  // onDecided they are wrapped to report success: the decided item is removed in the same
+  // commit that carries the result, so it cannot report it from an effect.
+  const acceptBound = acceptRequestAction.bind(null, requestId, ideaId);
+  const declineBound = declineRequestAction.bind(null, requestId, ideaId);
+  const [acceptState, accept, accepting] = useActionState(
+    onDecided ? reporting(acceptBound, () => onDecided("accepted")) : acceptBound,
+    IDLE,
+  );
+  const [declineState, decline, declining] = useActionState(
+    onDecided ? reporting(declineBound, () => onDecided("declined")) : declineBound,
+    IDLE,
+  );
   const busy = accepting || declining;
   const error = [acceptState, declineState].find((s) => s.status === "error")?.message;
   const errorId = `${idPrefix}-error`;

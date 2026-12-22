@@ -68,7 +68,8 @@ test("signed out: /dashboard redirects to sign-in with callbackUrl, and the head
 
 test("a fresh user sees an empty state with an action in every section", async ({ page }) => {
   test.slow();
-  await signInAs(page, uniqueUsername("dfresh"), "PASSED", { callbackUrl: "/dashboard", timeout: SLOW.timeout });
+  // Land on the home page, then reach the dashboard through the header link.
+  await signInAs(page, uniqueUsername("dfresh"), "PASSED", { callbackUrl: "/", timeout: SLOW.timeout });
   const navLink = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard" });
   await expect(navLink).toHaveAttribute("href", "/dashboard");
   await navLink.click();
