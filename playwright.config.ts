@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { defineConfig, devices } from "@playwright/test";
+import { E2E_WEBHOOK_SECRET } from "./tests/e2e/webhook-secret";
 import { e2eDatabaseUrl, e2ePort, requireTestDatabaseUrl } from "./tests/setup/isolation";
 
 // Chromium is installed inside node_modules (PLAYWRIGHT_BROWSERS_PATH=0).
@@ -61,6 +62,8 @@ export default defineConfig({
       AUTH_URL: baseURL,
       AUTH_TRUST_HOST: "true",
       AUTH_SECRET: process.env.AUTH_SECRET ?? "e2e-only-placeholder-secret-not-for-production",
+      // Fake constant (F-16): mocked deliveries in tests/e2e/webhooks.spec.ts are signed with it.
+      GITHUB_WEBHOOK_SECRET: E2E_WEBHOOK_SECRET,
     },
   },
 });

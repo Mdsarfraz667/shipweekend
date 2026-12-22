@@ -118,6 +118,22 @@ describe("seed", () => {
     expect((await countSeedRows(db)).notifications).toBe(all.length);
   });
 
+  it("gives the started team a few repo events that read like real webhook deliveries", async () => {
+    await seedDatabase(db, { now: NOW });
+
+    const events = await db.repoEvent.findMany({ where: { teamId: "seed_team_started" }, orderBy: { occurredAt: "asc" } });
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    expect(events.length).toBeLessThanOrEqual(4);
+    expect(events.map((e) => e.type)).toEqual(["PING", "PUSH", "PULL_REQUEST_OPENED", "PULL_REQUEST_MERGED"]);
+    expect(events.every((e) => e.occurredAt.getTime() < NOW.getTime())).toBe(true);
+    expect(events.every((e) => e.url === null || e.url.startsWith("https://github.com/"))).toBe(true);
+    expect(await db.repoEvent.count()).toBe((await countSeedRows(db)).repoEvents);
+
+    // Running the seed again replaces them instead of adding a second set.
+    await seedDatabase(db, { now: NOW });
+    expect(await db.repoEvent.count({ where: { teamId: "seed_team_started" } })).toBe(events.length);
+  });
+
   it("refuses to run in production, before touching the database", async () => {
     await expect(seedDatabase(db, { now: NOW, env: { NODE_ENV: "production" } })).rejects.toThrow(/production/);
     expect(await db.user.count()).toBe(0);
