@@ -1,3 +1,8 @@
+import { githubApiMode } from "@/config/env";
+import { createLiveGithubClient } from "@/server/github/live-client";
+import { createMockGithubClient } from "@/server/github/mock-client";
+import { loadGithubToken } from "@/server/github/token";
+
 export type GithubStats = {
   login: string;
   createdAt: Date;
@@ -19,11 +24,15 @@ export type Deps = {
   github: GithubClient;
 };
 
-/** Placeholder until the gate feature (3) supplies the real GraphQL client. */
-const placeholderGithub: GithubClient = {
-  fetchStats: async () => ({ ok: false, reason: "not implemented" }),
-};
-
+/**
+ * Real clock + the GitHub client chosen by GITHUB_API_MODE: the live GraphQL
+ * client, or the deterministic mock (never in production, see githubApiMode()).
+ */
 export function getDeps(): Deps {
-  return { now: () => new Date(), github: placeholderGithub };
+  const now = () => new Date();
+  const github =
+    githubApiMode() === "mock"
+      ? createMockGithubClient({ now })
+      : createLiveGithubClient({ loadToken: loadGithubToken });
+  return { now, github };
 }
