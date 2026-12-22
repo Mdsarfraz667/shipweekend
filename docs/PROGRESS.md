@@ -35,12 +35,12 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 3 | GitHub experience gate | **merged** | feat/03-gate | db99424 |
 | 4 | Post / edit / close idea | **merged** | feat/04-ideas | 5cf6be3 |
 | 5 | Browse, filter, paginate ideas | **merged** | feat/04-ideas | 5cf6be3 |
-| 6 | Join requests + team-limit race test | **merged** (join section not yet mounted on the idea page: integration part B) | feat/06-join | 6bcbfc3 |
+| 6 | Join requests + team-limit race test | **merged**, join section mounted on the idea page (5e92892) | feat/06-join | 6bcbfc3 |
 | 7 | Team page | **merged** | feat/07-team | 1d159db |
 | 8 | Demo submission | **merged**, form mounted on the team page (140821f) | feat/08-demos | d607b1d |
 | 9 | Gallery + shipped projects on profiles | **merged**, list mounted on public profiles (140821f) | feat/08-demos | d607b1d |
 | 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
-| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | in progress: part A merged (140821f); part B (join on idea page, full-flow test) and seed + docs with subagents | feat/11b-integration, feat/11c-seed-docs | — |
+| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done; its fixes are on `fix/manual-pass` | feat/11a…11d | b1887d5 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
 
@@ -228,6 +228,75 @@ After the accessibility branch (feat/11d-a11y) is merged and before `git tag v1-
   `pg_stat_activity` and sometimes sees the previous statement's text. A flaky test, not
   a locking bug as far as is known; a subagent is finding the exact cause and fixing it
   on `fix/start-lock-test`. Main is therefore not fully green at this commit.
+
+- 2026-12-23 00:47 — Seed and docs merged (1552485): `prisma/seed.ts` + `prisma/seed/*`,
+  README, docs/SETUP_FOR_HUMAN.md, docs/INTERVIEW_NOTES.md, D-011..D-016. Orchestrator ran
+  on the branch: `pnpm db:seed` twice with identical row counts ("users 11, ideas 7,
+  roleSlots 17, teams 7, members 17, joinRequests 14, tasks 5, updates 2, demos 1,
+  confirmations 18"); `NODE_ENV=production pnpm db:seed` exits 1 with "Refusing to seed".
+  On main: lint 0, type-check 0, vitest 538/538, build 0, Playwright 114 passed / 3 skipped.
+
+- 2026-12-23 01:06 — Integration part B merged (5e92892): join section on the idea page,
+  open ideas on the landing page, "Post an idea" in the header, `full-flow.spec.ts`
+  (sign in, post idea, request, accept, goal, start, task, update, demo, gallery, profile,
+  participation) on desktop and phone. On main: lint 0, type-check 0, vitest 544/544,
+  build 0, Playwright 132 passed / 3 skipped.
+
+- 2026-12-23 01:10 — Flaky `teams-start-lock.test.ts` fixed (b54fdb3). Cause:
+  `pg_stat_activity.query` is a snapshot while `wait_event_type` is live, so the test
+  could read the previous statement. It now polls for waiters whose query is the
+  `FOR UPDATE` and checks `pg_blocking_pids`. On main: vitest 544/544 three times in a row.
+  Secret scan at this commit: 16 refs, 91 commits, 0 hits for the real AUTH_SECRET,
+  AUTH_GITHUB_ID and AUTH_GITHUB_SECRET values in history or tracked files, 0 token or
+  private-key patterns; the only tracked env file is `.env.example` (placeholders).
+
+- 2026-12-23 01:54 — Accessibility and responsive pass merged (b1887d5): focus moves to
+  the first invalid field and to `main` on route change, 44px touch targets, heading
+  levels, `global-error.tsx`, `a11y-routes.spec.ts` (axe, structure and 320px checks on
+  every route, keyboard-only core path). Branch with main merged in and then main:
+  lint 0, type-check 0, vitest 41 files / 544 tests, build 0, Playwright 153 passed /
+  4 skipped (3.8m).
+
+## Manual browser pass (2026-12-23, on main at b1887d5)
+
+How it was done: `pnpm install --frozen-lockfile`, `pnpm db:deploy`, `pnpm db:seed`,
+`pnpm dev`, exactly as the README says (all four worked; the app answered 200). A script
+drove a real Chromium through 38 page states at 390px and 1280px (76 screenshots in
+`docs/screenshots/`), recording console messages, page errors and HTTP status for each.
+The orchestrator looked at every screenshot. The whole flow was then clicked through by
+hand in Chrome as seeded users: Ben posted an idea, Cara asked to join, Ben accepted, set
+the goal, started the team, added a task, posted an update and submitted a demo; the demo
+appeared in the gallery, on its own page, on the landing page and on both profiles.
+
+Console and server log: no errors or warnings on any page. The only non-200 response was
+the expected 404 for an unknown URL. No horizontal overflow at 390 or 1280; every page
+has one h1 and a title.
+
+Problems found (fixes on `fix/manual-pass`; this list is completed when it is merged):
+
+- A. "Open ideas" (browse and landing page) listed ideas whose team was full, started or
+  shipped; the idea page showed the badge "Open" for them; a closed idea showed its
+  empty role as "Open".
+- B. The same date appeared in four formats ("Sat 26 Dec 2026", "Sat, Dec 26, 2026",
+  "Sat, 19 Dec 2026", "Dec 22, 2026").
+- C. A team whose weekend was over and that never shipped still said "Building" and
+  showed every form; a started or shipped team still showed the goal edit form.
+- D. A forming team's "Who took part?" card said "This team never started".
+- E. The team chat link was shown to every visitor, including signed-out ones.
+- F. On a phone the 40 skill checkboxes were one long column and the GitHub check panel
+  sat below them, although failing users are sent to that page to see their numbers.
+- G. Smaller: two error messages for an empty test sign-in username; header avatar
+  initials taken from the username ("SE" for every seed user); tiny initials in the
+  large profile avatar; idea not-found heading said "page"; "Loading ideas…" on a single
+  idea; uneven Edit / Close buttons on a phone; dense reliability paragraph; the seeded
+  demo had no screenshot.
+
+Orchestrator mistake during the pass: the "non-member" screenshots 25 and 26 were taken
+as seed-kai, who is a member of that team. They are retaken with a real non-member.
+
+Left as it is, on purpose: the Next.js dev-tools badge visible in the screenshots (dev
+mode only); the three-row header on a phone when signed in; light theme only; unknown
+idea/team/demo ids answer HTTP 200 with a not-found page instead of 404.
 
 ## Verification output
 
