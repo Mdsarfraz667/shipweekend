@@ -74,3 +74,86 @@ can still vouch for each other; stopping that needs outside evidence (e.g. repo
 activity), which is a later feature. Full worked examples: docs/notes/10-reliability.md.
 Rejected: plain average of yes votes (two friends reach 100%), owner-only rating,
 self-report.
+
+## D-011 GitHub fields used by the gate, and the OAuth scopes requested
+Scopes: `read:user user:email` (set in `src/auth.ts`), nothing else. Fields, read by
+`src/server/github/live-client.ts` in two GraphQL POSTs to `https://api.github.com/graphql`
+with the user's own token (`Account.access_token`, 10-second timeout, Zod-validated):
+1. `viewer { login createdAt contributionsCollection { contributionCalendar { totalContributions } } }`
+   → account age (UTC calendar days since `createdAt`) and contributions in the last 12
+   months (no `from`/`to`, so the default last-year window).
+2. `search(query: "is:pr is:merged author:<login>", type: ISSUE, first: 1) { issueCount }`
+   → merged pull requests authored. Needs the login from step 1, so it is a second request;
+   the login is checked against the GitHub login pattern and passed as a variable.
+Branches and repositories are not read. `read:user` lets the contribution calendar include
+private contributions; it does not give access to private repositories, so search most
+likely misses merged PRs in private repos. Neither is verified against the real API
+(docs/notes/03-gate.md, docs/SETUP_FOR_HUMAN.md §7).
+Rejected: the `repo` scope (would count private merged PRs, but grants full read/write
+access to the user's private code — far too much for a gate).
+
+## D-012 Team-limit locking: Team row lock + recount + database constraints
+`acceptRequest` (src/server/services/join-requests.ts) runs one READ COMMITTED transaction:
+`set_config('lock_timeout', '5000ms', true)`, `SELECT … FROM "Team" WHERE id = $1 FOR UPDATE`,
+then re-reads the request (PENDING), owner, idea OPEN, team FORMING, slot belongs to the idea
+and is empty, and requires `max(memberCount, COUNT(*) of TeamMember rows) < 4`; then inserts
+the member, increments `memberCount`, marks the request ACCEPTED only `WHERE status =
+'PENDING'`, and declines competing requests (all pending ones when the team becomes full).
+`declineRequest` takes the same lock. Backstops in the database: `TeamMember unique(roleSlotId)`,
+`unique(teamId, userId)`, `JoinRequest unique(ideaId, userId)`, `CHECK (memberCount BETWEEN 1 AND 4)`.
+Their violations, plus lock timeout / deadlock / serialization failure, are translated from
+the SQLSTATE into `CONFLICT` or `RULE_VIOLATION`; anything else is re-thrown. Transaction
+settings (lock 5 s, pool wait 10 s, cap 15 s) live in `src/config/join.ts`.
+Evidence: tests/integration/join-race.test.ts (20 iterations per scenario, lock waiters
+observed in `pg_stat_activity`), run 20 times by scripts/race-loop.sh.
+Rejected: SERIALIZABLE + retry loop (correct, but losers fail with 40001 and must retry;
+harder to test, no extra safety once writers are serialised); `pg_advisory_xact_lock`
+(locks a made-up number, every other code path must remember it; a row lock is honoured
+by any `UPDATE "Team"` automatically); optimistic `UPDATE … WHERE memberCount < 4` (protects
+the count but not the slot or the PENDING check); constraints alone (raw errors as normal
+control flow, and owner/status rules cannot be constraints); locking the RoleSlot row
+(accepts for different slots would both see "3 members").
+
+## D-013 `startTeam`, `updateIdea` and `closeIdea` take the same Team row lock
+Every change to a team's membership or state locks the Team row first, so start, accept,
+decline, edit and close for one team run one after another and each re-reads under the lock.
+- `startTeam` (src/server/services/teams.ts): owner check outside the lock (strangers never
+  queue), then the shared `lockTeam` helper with `TEAM_LOCK_TX_OPTIONS`, re-read status and
+  goal, and a conditional `updateMany(… status FORMING, goal not null)` kept as a backstop.
+  A lock wait over 5 s returns `CONFLICT` "try again". Tested by
+  tests/integration/teams-start-lock.test.ts (both queue orders behind a held lock, and 20
+  concurrent start+accept iterations).
+- `updateIdea` / `closeIdea` (src/server/services/ideas.ts, `loadForOwnerChange`):
+  `SELECT id FROM "Team" WHERE "ideaId" = … FOR UPDATE` before checking owner, OPEN and
+  FORMING. Unlike `lockTeam`, this does not set `lock_timeout` and uses Prisma's default
+  transaction settings.
+Note: docs/notes/06-join.md still lists "closeIdea does not take the team lock" as a known
+residual; the code on main does take it, so that residual no longer applies.
+Rejected: start as a bare conditional update (the data was already safe because accept
+re-reads status under its lock, but start then blocked only on its final UPDATE and the
+order of a start and a queued accept was less clear).
+
+## D-014 Reliability formula — recorded in full in D-010
+D-010 above holds the complete formula, constants, the anti-collusion reasoning and the
+known limits; docs/notes/10-reliability.md has the worked examples. No change since.
+
+## D-015 Playwright database pool is a worker-scoped fixture
+tests/e2e/db.ts exports `test` extended with a `db` fixture: one `pg.Pool` (max 2) per
+Playwright worker, created when the worker starts and ended when it exits. Plain `pg`
+because the generated Prisma 7 client is ESM-only and Playwright's CommonJS loader cannot
+import it.
+Rejected: a module-level pool closed in `test.afterAll`. With `fullyParallel`, Playwright
+runs a file's `beforeAll`/`afterAll` around each group of tests while the module stays
+loaded, so the pool was ended while later groups in the same worker still used it
+("Cannot use a pool after calling end on the pool", seen on main on 2026-12-22).
+
+## D-016 Only one Playwright run at a time on the build machine
+Every agent takes a shared lock directory in the session scratchpad before running
+`pnpm test:e2e` and releases it afterwards; other agents wait. Reason: with several agents
+each starting `next dev` and Playwright at once, load average reached ~25–45 on 8 cores and
+up to 19 tests per run timed out; with the machine quiet the same branch passed
+(80 passed / 3 skipped in 55 s). The timeouts were machine load, not app bugs.
+Rejected (reasoning added when this entry was written; the rule itself was recorded in
+docs/PROGRESS.md on 2026-12-23 00:10): raising Playwright timeouts further (hides real
+slowness and still flakes) and fewer workers per run (each run still starts its own dev
+server and compiles it).
