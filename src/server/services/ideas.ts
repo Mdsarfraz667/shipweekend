@@ -1,4 +1,5 @@
 import "server-only";
+import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { ideaInputSchema, type ParsedIdeaInput, type RoleInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
@@ -7,6 +8,15 @@ import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 
 type Tx = Prisma.TransactionClient;
+
+/** The idea id arrives as a bound server-action argument: any JSON value a hand-made call sends. */
+const ideaIdSchema = z.string().trim().min(1).max(64);
+const IDEA_NOT_FOUND = "This idea does not exist.";
+
+function parseIdeaId(ideaId: unknown): string | null {
+  const parsed = ideaIdSchema.safeParse(ideaId);
+  return parsed.success ? parsed.data : null;
+}
 
 function parseInput(input: unknown, deps: Deps): Result<ParsedIdeaInput> {
   const parsed = ideaInputSchema(deps.now()).safeParse(input);
@@ -121,10 +131,12 @@ async function writeRoleSlots(tx: Tx, ideaId: string, roles: RoleInput[], remove
  */
 export async function updateIdea(
   actorId: string,
-  ideaId: string,
+  rawIdeaId: unknown,
   input: unknown,
   deps: Deps,
 ): Promise<Result<{ id: string }>> {
+  const ideaId = parseIdeaId(rawIdeaId);
+  if (!ideaId) return err("NOT_FOUND", IDEA_NOT_FOUND);
   const parsed = parseInput(input, deps);
   if (!parsed.ok) {
     // Permission errors win over validation errors so a stranger learns nothing about the form.
@@ -156,7 +168,9 @@ export async function updateIdea(
  * accept/decline also take, so no request is left waiting on an idea that can never accept it
  * and no accept can slip in between the close and the declines (docs/notes/11b-integration.md).
  */
-export async function closeIdea(actorId: string, ideaId: string, deps: Deps): Promise<Result<{ id: string }>> {
+export async function closeIdea(actorId: string, rawIdeaId: unknown, deps: Deps): Promise<Result<{ id: string }>> {
+  const ideaId = parseIdeaId(rawIdeaId);
+  if (!ideaId) return err("NOT_FOUND", IDEA_NOT_FOUND);
   return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
     const loaded = await loadForOwnerChange(tx, actorId, ideaId);
     if (!loaded.ok) return loaded;
