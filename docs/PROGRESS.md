@@ -33,14 +33,14 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 1 | Setup, CI, sign-in, layout, design tokens (+ full schema, test setup) | **merged** | feat/01-foundation | caafc83 |
 | 2 | Profile + public profile | **merged** | feat/02-profile | 066bc80 |
 | 3 | GitHub experience gate | **merged** | feat/03-gate | db99424 |
-| 4 | Post / edit / close idea | built; back with a subagent to update to main (real gate) | feat/04-ideas | — |
-| 5 | Browse, filter, paginate ideas | built; same branch as 4 | feat/04-ideas | — |
-| 6 | Join requests + team-limit race test | built; back with a subagent (2 tests assumed the placeholder gate; startTeam lock) | feat/06-join | — |
+| 4 | Post / edit / close idea | **merged** | feat/04-ideas | 5cf6be3 |
+| 5 | Browse, filter, paginate ideas | **merged** | feat/04-ideas | 5cf6be3 |
+| 6 | Join requests + team-limit race test | **merged** (join section not yet mounted on the idea page: integration part B) | feat/06-join | 6bcbfc3 |
 | 7 | Team page | **merged** | feat/07-team | 1d159db |
-| 8 | Demo submission | **merged** (form not yet mounted on the team page) | feat/08-demos | d607b1d |
-| 9 | Gallery + shipped projects on profiles | **merged** (gallery and detail pages live; profile list mounts in the integration step) | feat/08-demos | d607b1d |
-| 10 | Participation + reliability score | **merged** (service, formula, components, 40 tests); mounting on team page and profile is in the integration step — components not yet rendered in a browser | feat/10-participation | 9f1bd10 |
-| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | not started | — | — |
+| 8 | Demo submission | **merged**, form mounted on the team page (140821f) | feat/08-demos | d607b1d |
+| 9 | Gallery + shipped projects on profiles | **merged**, list mounted on public profiles (140821f) | feat/08-demos | d607b1d |
+| 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
+| 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | in progress: part A merged (140821f); part B (join on idea page, full-flow test) and seed + docs with subagents | feat/11b-integration, feat/11c-seed-docs | — |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
 
@@ -173,32 +173,73 @@ it before it is merged, not only as it was written (see the log entry for featur
   vitest 352/352, build 0, Playwright run twice: 62 passed / 3 skipped both times
   (the 3 skips are keyboard tests that run on desktop only). The pool failure did not recur.
 
+- 2026-12-23 00:10 — Session resumed after a machine restart. Yesterday afternoon
+  Playwright could not be trusted: load average was about 25 on 8 cores (three dev
+  servers compiling at once plus macOS background services) and up to 19 tests timed
+  out per run. With the machine quiet the same branch gave 80 passed / 3 skipped in 55 s.
+  New rule: only one Playwright run at a time on the machine, through a shared lock
+  directory in the scratchpad; every subagent brief includes it.
+
+- 2026-12-23 00:12 — Features 4 and 5 merged (5cf6be3). The subagent had merged main into
+  the branch and replaced the placeholder-gate tests with tests of the real gate
+  (GATE_FAILED vs GATE_ERROR, nothing written in either case). Orchestrator read the
+  service: gate checked before the write; owner, OPEN and FORMING re-checked under the
+  Team row lock for edit and close. Branch: lint 0, type-check 0, vitest 446/446, build 0,
+  Playwright 80 passed / 3 skipped. Same on main after the merge.
+
+- 2026-12-23 00:20 — Feature 6 merged (6bcbfc3), second attempt. Branch with main merged
+  in: lint 0, type-check 0, vitest 515/515, build 0, Playwright 80 passed / 3 skipped
+  (first run had 1 failure, the demos screenshot test race described below).
+  `RUNS=20 bash scripts/race-loop.sh`: "race-loop: all 20 runs passed in 124s"; every
+  gated iteration saw 10 backends waiting on the team lock, so the accepts overlapped.
+  `startTeam` now takes the same Team row lock as accept. On main: lint 0, type-check 0,
+  vitest 515/515, build 0, Playwright 80 passed / 3 skipped.
+
+- 2026-12-23 00:27 — Integration part A merged (140821f) together with a fix for a flaky
+  demos test (the lazy screenshot `<img>` is replaced by its placeholder while the test
+  scrolls to it; the test now retries the scroll; no assertion changed). Mounted: gate
+  panel on /settings/profile, demo form and participation on /teams/[id], shipped
+  projects, reliability and verified badge on /u/[username], latest demos on the landing
+  page; the sign-in Referer heuristic became an explicit validated form field.
+  Branch with main merged in: lint 0, type-check 0, vitest 531/531, build 0, Playwright
+  114 passed / 3 skipped, twice. On main: lint 0, type-check 0, build 0, Playwright
+  114 passed / 3 skipped, vitest **530 passed / 1 failed**; the failing test passed when
+  re-run alone. It is `teams-start-lock.test.ts` (came in with feature 6): it reads
+  `pg_stat_activity` and sometimes sees the previous statement's text. A flaky test, not
+  a locking bug as far as is known; a subagent is finding the exact cause and fixing it
+  on `fix/start-lock-test`. Main is therefore not fully green at this commit.
+
 ## Verification output
 
-Latest full run on `main` at 066bc80 (2026-12-22 11:55):
+Latest full run on `main` at 140821f (2026-12-23 00:25):
 
 ```
 $ eslint . --max-warnings=0        -> exit 0
 $ next typegen && tsc --noEmit     -> exit 0
-$ vitest run                       -> Test Files 26 passed (26) / Tests 352 passed (352)
-$ next build                       -> exit 0
-$ playwright test                  -> 62 passed, 3 skipped (1.3m); second run 62 passed, 3 skipped (1.2m)
+$ vitest run                       -> Test Files 1 failed | 38 passed (39) / Tests 1 failed | 530 passed (531)
+                                      (teams-start-lock.test.ts, flaky; passes alone: 6 passed)
+$ next build                       -> exit 0 (15 routes)
+$ playwright test                  -> 114 passed, 3 skipped (1.6m)
+$ RUNS=20 bash scripts/race-loop.sh (on feat/06-join before merge) -> all 20 runs passed in 124s
 ```
 
 ## Honest report
 
-(Interim, 2026-12-22 11:55. Replaced by the final report when the work is done.)
+(Interim, 2026-12-23 00:30. Replaced by the final report when the work is done.)
 
-Works on main, with tests: test sign-in and sign-out, protected-page redirects, profile
-editing, onboarding and public profiles, the GitHub gate with a mocked GitHub, the team
-page (goal, links, tasks, updates, start), demo gallery and demo pages, the
-participation and reliability services.
+Works on main, with unit, integration and browser tests: test sign-in and sign-out,
+protected-page redirects, profile and onboarding, public profiles with shipped projects
+and reliability, the GitHub gate with a mocked GitHub and its panel on the settings page,
+posting, editing, closing and browsing ideas, the team page (goal, links, tasks, updates,
+start), demo submission from the team page, the gallery and demo pages, participation
+confirmation.
 
-Built but not on main: posting and browsing ideas, join requests and the race test.
+Works in services and integration tests but not yet reachable in the browser: join
+requests (request, accept, decline) and the team-limit race test. The join section is
+not mounted on the idea page yet.
 
-Not yet wired into pages (so never seen in a browser): the gate panel on the profile
-settings page, the demo form and participation section on the team page, shipped
-projects and reliability on public profiles.
+Known defect on main: one flaky integration test (see the log entry for 140821f).
 
-Not started: seed script, README, SETUP_FOR_HUMAN, INTERVIEW_NOTES, the full-flow
-Playwright test. Untested: real GitHub sign-in (BLOCKED.md B-001); CI has never run on GitHub.
+Not finished: seed script, README, SETUP_FOR_HUMAN, INTERVIEW_NOTES, full-flow Playwright
+test, final secret scan. Untested: real GitHub sign-in (BLOCKED.md B-001); CI has never
+run on GitHub.
