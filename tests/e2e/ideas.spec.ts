@@ -147,7 +147,7 @@ test("a non-owner cannot open the edit page", async ({ page, browser }) => {
   await expect(page.getByRole("button", { name: "Close idea" })).toHaveCount(0);
 
   await page.goto(`${new URL(url).pathname}/edit`);
-  await expect(page.getByRole("heading", { name: "We could not find that page" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "We could not find that idea" })).toBeVisible();
 });
 
 test("a signed-out visitor filters by skill and by role, shares the URL and opens an idea", async ({ page, browser }) => {
@@ -203,4 +203,11 @@ test("ideas pages have no serious axe violations and no horizontal scroll at pho
     await expectNoSeriousAxeViolations(page);
     await expectNoHorizontalScroll(page);
   }
+});
+
+test("an unknown idea id shows a not-found heading that matches the title, with a way back to browse", async ({ page }) => {
+  await page.goto("/ideas/does-not-exist");
+  await expect(page.getByRole("heading", { level: 1, name: "We could not find that idea" })).toBeVisible();
+  await expect(page).toHaveTitle(/Idea not found/);
+  await expect(page.getByRole("main").getByRole("link", { name: "Browse ideas" })).toHaveAttribute("href", "/ideas");
 });
