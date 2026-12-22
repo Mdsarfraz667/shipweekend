@@ -90,6 +90,26 @@ it before it is merged, not only as it was written (see the log entry for featur
   docs/INTERVIEW_NOTES.md (from docs/notes/*), a11y + responsive pass, full-flow
   Playwright at phone and desktop widths, secret scan, final output pasted below.
 
+## Before tagging v1-core (owner instruction, 2026-12-23) — manual browser pass
+
+After the accessibility branch (feat/11d-a11y) is merged and before `git tag v1-core`:
+
+1. `pnpm db:seed` and start the app exactly as the README tells a new developer, to
+   prove those steps work.
+2. In a real browser, walk every page as each kind of seeded user: signed out, a passing
+   user, a failing-gate user, an idea owner with pending requests, a team member, a
+   non-member. Do the whole flow by clicking: post an idea, request to join, accept, set
+   the goal, start the team, add a task, post an update, submit a demo, see it in the
+   gallery and on the profile.
+3. Screenshot every page at 390px and 1280px into `docs/screenshots/`. Look at each one
+   and judge it as a designer would: broken layout, overlapping or cut-off text, ugly
+   spacing, missing empty or error states, anything unfinished.
+4. Check the browser console and the server log for errors or warnings on every page.
+5. Fix every real problem, each with a test where a test makes sense, verify, merge.
+   List what was found and fixed, and what was left, in this file.
+6. Stop the dev server when done. One browser run at a time, using the shared lock.
+   Then final verification and tag v1-core.
+
 ## After DEFINITION OF DONE (owner instruction, 2026-12-22 ~03:00) — do not stop
 
 1. `git tag v1-core` on the finished state. Never rewrite or delete that tag.
