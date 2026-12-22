@@ -1,9 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IdeaInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
+import type { Result } from "@/server/result";
 import { closeIdea, createIdea, updateIdea } from "@/server/services/ideas";
 import { resetDb } from "../setup/reset-db";
-import { TEST_NOW, addMember, createIdeaWithTeam, createJoinRequest, createUser, startTeam, testDeps } from "../factories";
+import {
+  TEST_NOW,
+  addMember,
+  createIdeaWithTeam,
+  createJoinRequest,
+  createUser,
+  fakeGithub,
+  fakeGithubStats,
+  startTeam,
+  testDeps,
+} from "../factories";
 
 beforeEach(resetDb);
 
@@ -31,6 +42,8 @@ async function countRows() {
   return { ideas, slots, teams, members };
 }
 
+const NO_ROWS = { ideas: 0, slots: 0, teams: 0, members: 0 };
+
 describe("createIdea", () => {
   it("creates idea, slots, team (memberCount 1) and owner member for a passing user", async () => {
     const owner = await createUser({ gate: "PASSED" });
@@ -56,22 +69,79 @@ describe("createIdea", () => {
     ]);
   });
 
-  it("refuses a user who fails the GitHub gate (GATE_FAILED) and writes nothing", async () => {
+  it("refuses a user with a fresh FAILED gate (GATE_FAILED) without calling GitHub, and writes nothing", async () => {
     const user = await createUser({ gate: "FAILED" });
+    const github = fakeGithub();
 
-    const result = await createIdea(user.id, validInput(), testDeps());
+    const result = await createIdea(user.id, validInput(), testDeps({ github }));
 
     expect(result).toMatchObject({ ok: false, error: { code: "GATE_FAILED" } });
-    expect(await countRows()).toEqual({ ideas: 0, slots: 0, teams: 0, members: 0 });
+    expect(github.calls).toEqual([]);
+    expect(await countRows()).toEqual(NO_ROWS);
   });
 
-  it.each(["ERROR", "UNCHECKED"] as const)("refuses a user with gate %s (GATE_ERROR)", async (gate) => {
+  it.each(["ERROR", "UNCHECKED"] as const)(
+    "gate %s + GitHub erroring → GATE_ERROR after one check, nothing written",
+    async (gate) => {
+      const user = await createUser({ gate });
+      const github = fakeGithub({ ok: false, reason: "GitHub returned HTTP 503." });
+
+      const result = await createIdea(user.id, validInput(), testDeps({ github }));
+
+      expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
+      expect(github.calls).toEqual([user.id]);
+      expect(await countRows()).toEqual(NO_ROWS);
+      const stored = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { gateStatus: true } });
+      expect(stored.gateStatus).toBe("ERROR");
+    },
+  );
+
+  it.each(["ERROR", "UNCHECKED"] as const)(
+    "gate %s + GitHub stats below the thresholds → GATE_FAILED, nothing written",
+    async (gate) => {
+      const user = await createUser({ gate });
+      const github = fakeGithub({ ok: true, stats: fakeGithubStats({ mergedPrs: 3, contributions: 40 }) });
+
+      const result = await createIdea(user.id, validInput(), testDeps({ github }));
+
+      expect(result).toMatchObject({ ok: false, error: { code: "GATE_FAILED" } });
+      expect(github.calls).toEqual([user.id]);
+      expect(await countRows()).toEqual(NO_ROWS);
+      const stored = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { gateStatus: true } });
+      expect(stored.gateStatus).toBe("FAILED");
+    },
+  );
+
+  it.each(["ERROR", "UNCHECKED"] as const)("gate %s + passing GitHub stats → idea created", async (gate) => {
     const user = await createUser({ gate });
+    const github = fakeGithub({ ok: true, stats: fakeGithubStats() });
 
-    const result = await createIdea(user.id, validInput(), testDeps());
+    const result = await createIdea(user.id, validInput(), testDeps({ github }));
 
-    expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
-    expect((await countRows()).ideas).toBe(0);
+    expect(result.ok).toBe(true);
+    expect(github.calls).toEqual([user.id]);
+    expect(await countRows()).toEqual({ ideas: 1, slots: 2, teams: 1, members: 1 });
+  });
+
+  it("re-checks a stale PASSED gate and refuses when GitHub now reports failing stats", async () => {
+    const user = await createUser({ gate: "PASSED", now: new Date(TEST_NOW.getTime() - 25 * 60 * 60 * 1000) });
+    const github = fakeGithub({ ok: true, stats: fakeGithubStats({ mergedPrs: 0 }) });
+
+    const result = await createIdea(user.id, validInput(), testDeps({ github }));
+
+    expect(result).toMatchObject({ ok: false, error: { code: "GATE_FAILED" } });
+    expect(github.calls).toEqual([user.id]);
+    expect(await countRows()).toEqual(NO_ROWS);
+  });
+
+  it("does not call GitHub when the input is invalid", async () => {
+    const user = await createUser({ gate: "UNCHECKED" });
+    const github = fakeGithub();
+
+    const result = await createIdea(user.id, validInput({ title: "" }), testDeps({ github }));
+
+    expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION" } });
+    expect(github.calls).toEqual([]);
   });
 
   it.each([
@@ -306,4 +376,43 @@ describe("closeIdea", () => {
     expect(await closeIdea(owner.id, "nope", testDeps())).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
     expect(await closeIdea(owner.id, idea.id, testDeps())).toMatchObject({ ok: false, error: { code: "RULE_VIOLATION" } });
   });
+});
+
+describe("Team row lock (updateIdea / closeIdea)", () => {
+  const LOCK_HOLD_MS = 300;
+
+  it.each(["updateIdea", "closeIdea"] as const)(
+    "%s waits for the Team row lock and then sees a start that committed meanwhile",
+    async (kind) => {
+      const owner = await createUser();
+      const { idea, team } = await createIdeaWithTeam({ ownerId: owner.id });
+      let settled = false;
+      let pending: Promise<Result<{ id: string }>> | undefined;
+
+      await db.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${team.id} FOR UPDATE`;
+          const call =
+            kind === "updateIdea"
+              ? updateIdea(owner.id, idea.id, validInput({ title: "Edited while locked" }), testDeps())
+              : closeIdea(owner.id, idea.id, testDeps());
+          pending = call.finally(() => {
+            settled = true;
+          });
+          await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS));
+          expect(settled).toBe(false);
+          await tx.team.update({
+            where: { id: team.id },
+            data: { status: "STARTED", goal: "Ship it", startedAt: TEST_NOW },
+          });
+        },
+        { timeout: 10_000 },
+      );
+
+      expect(await pending).toMatchObject({ ok: false, error: { code: "RULE_VIOLATION" } });
+      const after = await db.idea.findUniqueOrThrow({ where: { id: idea.id } });
+      expect(after.status).toBe("OPEN");
+      expect(after.title).toBe(idea.title);
+    },
+  );
 });
