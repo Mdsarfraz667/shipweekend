@@ -2,7 +2,7 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { IDEAS_PAGE_SIZE } from "@/config/ideas";
 import { parseIsoDate, startOfUtcDay } from "@/lib/dates";
-import type { IdeaFilters } from "@/lib/ideas-filters";
+import { searchWords, type IdeaFilters } from "@/lib/ideas-filters";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 
@@ -30,12 +30,30 @@ export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+/**
+ * One search word (F-15) matches the title or the problem (ILIKE '%word%', wildcards
+ * escaped) or equals a stack tag. Stack tags are stored lower-cased (normaliseStack runs
+ * on every write), so comparing with the lower-cased word is case-insensitive and keeps
+ * the `has` operator that GIN(stack) serves, the same way the skill filter does.
+ */
+function searchWordWhere(word: string): Prisma.IdeaWhereInput {
+  const pattern = escapeLike(word);
+  return {
+    OR: [
+      { title: { contains: pattern, mode: "insensitive" } },
+      { problem: { contains: pattern, mode: "insensitive" } },
+      { stack: { has: word.toLowerCase() } },
+    ],
+  };
+}
+
 /** Prisma filter for browse; see docs/notes/05-browse.md for which index serves which part. */
 export function browseWhere(filters: IdeaFilters, now: Date): Prisma.IdeaWhereInput {
   const today = startOfUtcDay(now);
   const from = filters.from ? parseIsoDate(filters.from) : null;
   const to = filters.to ? parseIsoDate(filters.to) : null;
   const lowerBound = from && from > today ? from : today;
+  const words = searchWords(filters.q);
 
   // Browse lists ideas that can still take a teammate: idea OPEN, team still FORMING
   // (join requests to a started team are refused) and at least one unfilled role slot.
@@ -51,6 +69,8 @@ export function browseWhere(filters: IdeaFilters, now: Date): Prisma.IdeaWhereIn
     // `has` compiles to `stack @> ARRAY[$1]`, an operator the GIN(stack) index supports.
     ...(filters.skill ? { stack: { has: filters.skill } } : {}),
     roleSlots: { some: openSlot },
+    // Every search word must match somewhere (AND across words, OR across fields).
+    ...(words.length > 0 ? { AND: words.map(searchWordWhere) } : {}),
   };
 }
 
