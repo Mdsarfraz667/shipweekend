@@ -5,6 +5,7 @@ import { weekendEnd } from "@/lib/dates";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { err, fromZodError, ok, type Result } from "@/server/result";
+import { notify } from "@/server/services/notifications";
 
 const URL_ERROR = `Enter a full https:// link (at most ${DEMO_LIMITS.urlMaxLength} characters).`;
 
@@ -97,6 +98,7 @@ export async function submitDemo(
       where: { id: teamId },
       select: {
         status: true,
+        ideaId: true,
         idea: { select: { weekendDate: true } },
         members: { where: { userId: actorId }, select: { id: true } },
       },
@@ -121,8 +123,21 @@ export async function submitDemo(
       select: { id: true },
     });
 
+    // First submit (the team is not SHIPPED yet): ship it and tell the other members. Edits do neither.
     if (team.status !== "SHIPPED") {
       await tx.team.update({ where: { id: teamId }, data: { status: "SHIPPED", shippedAt: now } });
+      const members = await tx.teamMember.findMany({ where: { teamId }, select: { userId: true } });
+      await notify(
+        tx,
+        members.map((member) => ({
+          userId: member.userId,
+          type: "DEMO_SUBMITTED" as const,
+          actorId,
+          ideaId: team.ideaId,
+          teamId,
+        })),
+        now,
+      );
     }
     return ok({ demoId: demo.id });
   });

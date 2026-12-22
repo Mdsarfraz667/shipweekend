@@ -49,6 +49,15 @@ enum JoinRequestStatus {
   DECLINED
 }
 
+/// F-13: what happened. The sentence shown to the user is built at read time from this.
+enum NotificationType {
+  JOIN_REQUEST_RECEIVED
+  JOIN_REQUEST_ACCEPTED
+  JOIN_REQUEST_DECLINED
+  TEAM_STARTED
+  DEMO_SUBMITTED
+}
+
 model User {
   id            String    @id @default(cuid())
   name          String?
@@ -90,6 +99,8 @@ model User {
   submittedDemos          Demo[]
   confirmationsGiven      ParticipationConfirmation[] @relation("Confirmer")
   confirmationsReceived   ParticipationConfirmation[] @relation("Subject")
+  notifications           Notification[]              @relation("NotificationRecipient")
+  notificationsCaused     Notification[]              @relation("NotificationActor")
 
   @@index([skills], type: Gin)
 }
@@ -153,8 +164,9 @@ model Idea {
 
   owner        User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   roleSlots    RoleSlot[]
-  team         Team?
-  joinRequests JoinRequest[]
+  team          Team?
+  joinRequests  JoinRequest[]
+  notifications Notification[]
 
   @@index([status, weekendDate])
   @@index([stack], type: Gin)
@@ -195,6 +207,7 @@ model Team {
   progressUpdates  ProgressUpdate[]
   demo             Demo?
   confirmations    ParticipationConfirmation[]
+  notifications    Notification[]
 
   @@index([status, shippedAt])
 }
@@ -295,4 +308,26 @@ model ParticipationConfirmation {
 
   @@unique([teamId, confirmerId, subjectId])
   @@index([subjectId])
+}
+
+/// F-13 in-app notifications (docs/DECISIONS.md D-021). Written in the same transaction as
+/// the event; no text is stored (built at read time from type + linked rows).
+model Notification {
+  id        String           @id @default(cuid())
+  /// Recipient.
+  userId    String
+  type      NotificationType
+  ideaId    String?
+  teamId    String?
+  /// Who caused it. Kept nullable so deleting that user keeps the recipient's row.
+  actorId   String?
+  createdAt DateTime         @default(now())
+  readAt    DateTime?
+
+  user  User  @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  idea  Idea? @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  team  Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
 }

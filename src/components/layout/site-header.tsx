@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { ButtonLink, Button } from "@/components/ui";
 import { getCurrentUser } from "@/server/auth/session";
+import { getUnreadCount } from "@/server/queries/notifications";
 import { signOutAction } from "@/server/auth/actions";
 import { Avatar } from "./avatar";
 import { NavLink } from "./nav-link";
@@ -25,6 +27,7 @@ export async function SiteHeader() {
   const user = await getCurrentUser();
   const items = user ? [...NAV, ...SIGNED_IN_NAV] : NAV;
   const displayName = user?.username ?? user?.name ?? "You";
+  const unread = user ? await getUnreadCount(user.id) : 0;
 
   return (
     <header className="border-b border-line bg-canvas/95">
@@ -53,19 +56,22 @@ export async function SiteHeader() {
           </ul>
         </nav>
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex min-w-0 max-w-full items-center gap-2 sm:gap-3">
           {user ? (
             <>
+              <NotificationBell unread={unread} />
               <Link
                 href="/settings/profile"
-                className="flex min-h-11 items-center gap-2 rounded-md px-1 font-semibold text-ink no-underline hover:bg-sunken"
+                className="flex min-h-11 min-w-0 items-center gap-2 rounded-md px-1 font-semibold text-ink no-underline hover:bg-sunken"
                 data-testid="current-user"
               >
-                <Avatar name={user.name ?? displayName} image={user.image} />
-                <span className="max-w-[10rem] truncate">{displayName}</span>
+                <span className="shrink-0">
+                  <Avatar name={user.name ?? displayName} image={user.image} />
+                </span>
+                <span className="min-w-0 max-w-[10rem] truncate">{displayName}</span>
               </Link>
-              <form action={signOutAction}>
-                <Button type="submit" variant="secondary" size="sm">
+              <form action={signOutAction} className="shrink-0">
+                <Button type="submit" variant="secondary" size="sm" className="whitespace-nowrap">
                   Sign out
                 </Button>
               </form>

@@ -6,7 +6,8 @@ import type { TeamStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { err, fromZodError, ok, type Result } from "@/server/result";
-import { lockTeam, TEAM_LOCK_TX_OPTIONS, translateJoinDbError } from "@/server/services/join-requests";
+import { declinePendingRequests, lockTeam, TEAM_LOCK_TX_OPTIONS, translateJoinDbError } from "@/server/services/join-requests";
+import { notify } from "@/server/services/notifications";
 
 /*
  * Team page services (docs/PLAN.md §4). Every function takes (actorId, input, deps),
@@ -214,7 +215,7 @@ export async function startTeam(
       const locked = await lockTeam(tx, teamId);
       if (!locked) return err("NOT_FOUND", TEAM_NOT_FOUND);
       if (locked.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
-      const current = await tx.team.findUniqueOrThrow({ where: { id: teamId }, select: { goal: true } });
+      const current = await tx.team.findUniqueOrThrow({ where: { id: teamId }, select: { goal: true, ideaId: true } });
       if (!current.goal) return err("RULE_VIOLATION", "Set the team goal before starting.");
 
       // Still conditional (defence in depth if a future path skips the lock).
@@ -225,10 +226,14 @@ export async function startTeam(
       if (updated.count === 0) return err("RULE_VIOLATION", "This team has already started.");
       // A started team takes no new members (acceptRequest refuses), so decline whatever is
       // still pending instead of leaving requesters waiting on a decision that cannot come.
-      await tx.joinRequest.updateMany({
-        where: { status: "PENDING", idea: { team: { id: teamId } } },
-        data: { status: "DECLINED", decidedAt: startedAt },
-      });
+      const { ideaId } = current;
+      await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: startedAt });
+      const members = await tx.teamMember.findMany({ where: { teamId }, select: { userId: true } });
+      await notify(
+        tx,
+        members.map((member) => ({ userId: member.userId, type: "TEAM_STARTED" as const, actorId, ideaId, teamId })),
+        startedAt,
+      );
       return ok({ status: "STARTED" as const, startedAt });
     }, TEAM_LOCK_TX_OPTIONS);
   } catch (error) {

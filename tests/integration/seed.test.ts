@@ -97,6 +97,27 @@ describe("seed", () => {
     expect(computeReliability({ votes: [], teams: [], now: NOW })).toEqual({ status: "NOT_ENOUGH_DATA" });
   });
 
+  it("adds notifications that match the seeded requests, teams and demos", async () => {
+    await seedDatabase(db, { now: NOW });
+
+    // seed-ana owns the idea with 3 pending requests: 3 unread "request received", nothing else unread.
+    const anaUnread = await db.notification.findMany({ where: { userId: "seed_user_ana", readAt: null } });
+    expect(anaUnread).toHaveLength(3);
+    expect(anaUnread.every((n) => n.type === "JOIN_REQUEST_RECEIVED")).toBe(true);
+
+    const pending = await db.joinRequest.count({ where: { status: "PENDING" } });
+    expect(await db.notification.count({ where: { type: "JOIN_REQUEST_RECEIVED" } })).toBe(pending);
+    const accepted = await db.joinRequest.count({ where: { status: "ACCEPTED" } });
+    expect(await db.notification.count({ where: { type: "JOIN_REQUEST_ACCEPTED" } })).toBe(accepted);
+    expect(await db.notification.count({ where: { type: "DEMO_SUBMITTED" } })).toBeGreaterThan(0);
+    expect(await db.notification.count({ where: { type: "TEAM_STARTED", readAt: null } })).toBeGreaterThan(0);
+    // Nobody is notified about their own action, and every row points at a seeded idea.
+    const all = await db.notification.findMany({ select: { userId: true, actorId: true, ideaId: true } });
+    expect(all.every((n) => n.userId !== n.actorId)).toBe(true);
+    expect(all.every((n) => n.ideaId?.startsWith("seed_"))).toBe(true);
+    expect((await countSeedRows(db)).notifications).toBe(all.length);
+  });
+
   it("refuses to run in production, before touching the database", async () => {
     await expect(seedDatabase(db, { now: NOW, env: { NODE_ENV: "production" } })).rejects.toThrow(/production/);
     expect(await db.user.count()).toBe(0);

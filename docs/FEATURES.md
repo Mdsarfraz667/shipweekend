@@ -60,6 +60,7 @@ Matching never changes who may request or accept: the gate and team rules are un
 
 **Outcome.** Built as specified: pure matcher `src/lib/matching.ts` with rules in `src/config/matching.ts`,
 fit on browse cards, per open role on the idea page and per pending requester for the owner (decision D-020).
+Merged as 3d8b14e, tagged `v1.1-matching`. No schema change.
 
 ## F-13 In-app notifications (tag `v1.2-notifications`)
 
@@ -105,7 +106,8 @@ a later feature).
   list, follows the link, marks as read and the count drops; requester sees "accepted";
   empty state; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built as specified: `Notification` table (migration `20261222215835_notifications`), rows written by
+`notify(tx, rows)` inside each event's transaction, header bell and `/notifications` with mark-read (decision D-021).
 
 ## F-14 Owner dashboard (tag `v1.3-dashboard`)
 
@@ -149,3 +151,45 @@ the existing actions and revalidate the dashboard.
 
 **Outcome.** Built on `feat/14-dashboard`: `/dashboard` ("My weekend") with pending requests (Accept/Decline via the
 existing actions, requester fit), my ideas, my teams with a next-step sentence, and my requests; see D-022.
+
+## F-15 Idea search and weekend countdown (tag `v1.4-search-countdown`)
+
+**What.**
+
+- Search: a "Search" text field on `/ideas`, next to the existing filters, kept in the
+  URL as `q`. It matches words in the title, the problem text and the stack tags,
+  case-insensitively; every word must match somewhere (AND). It combines with the
+  skill, role and date filters and with pagination, and the count line says
+  "3 open ideas matching “invoice”". The no-results state offers "Clear search".
+- Countdown: idea cards, the idea page and the team page say where the weekend is in
+  plain words: "Starts in 3 days", "Starts tomorrow", "Starts today", "Weekend in
+  progress: 1 day 5 hours left", "Ended 2 days ago". On the team page a started team
+  also sees the time left to submit the demo.
+
+**Why.** Browse has filters for exact stack tags and role names, but a developer
+looking for "invoice" or "discord bot" has to read every card. And every decision in
+this product depends on how close the weekend is, yet pages show only a date.
+
+**Design.** No schema change. Search uses `ILIKE` with escaped wildcards on title and
+problem plus a case-insensitive match on stack tags, inside the same `browseWhere` as
+the other filters, so list, count and pages cannot disagree. `q` is validated with Zod
+(trimmed, at most 80 characters, at most 5 words; extra words are ignored). Trade-off
+recorded: at this size a sequential scan is fine; a `tsvector` column with a GIN index
+is the next step if the table grows, and needs a migration. The countdown is a pure
+function of the weekend date and `deps.now()` (`src/lib/countdown.ts`), rendered on the
+server in UTC like every other date in the app; it is not a ticking client clock, so it
+is correct at page load and cannot disagree with the server's rules.
+
+**How it is tested.**
+
+- Unit: countdown sentences at every boundary (days before, Friday, Saturday 00:00 UTC,
+  during, Monday 00:00 UTC, after), singular and plural; `q` parsing (trim, length,
+  word cap, wildcard characters `%` and `_` treated as text).
+- Integration (real PostgreSQL): title match, problem match, stack match, two words
+  AND, no match, combination with each existing filter, count and pagination with `q`,
+  the browse rule (D-017) still applies, `%` and `_` do not act as wildcards.
+- Playwright, desktop and phone: search finds an idea and keeps `q` in the URL through
+  pagination and filter changes; "Clear search"; countdown text visible on card, idea
+  page and team page; axe; 320px.
+
+**Outcome.** (pending)

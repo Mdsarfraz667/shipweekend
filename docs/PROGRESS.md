@@ -40,6 +40,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 8 | Demo submission | **merged**, form mounted on the team page (140821f) | feat/08-demos | d607b1d |
 | 9 | Gallery + shipped projects on profiles | **merged**, list mounted on public profiles (140821f) | feat/08-demos | d607b1d |
 | 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
+| 12 | Explainable teammate matching (F-12) | **merged**, tagged `v1.1-matching` | feat/12-matching | 3d8b14e |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -310,6 +311,19 @@ are unmerged, and continue from there without redoing merged work.
   accepts are still possible on an idea whose weekend has passed if it is still open
   and forming; two gate re-checks at the same instant can both pass the 60 s cooldown.
   Worktree, branch and its test databases removed.
+
+- 2026-12-23 — F-12 explainable matching merged (3d8b14e), tagged `v1.1-matching`. Pure
+  matcher (`src/lib/matching.ts`, rules in `src/config/matching.ts`): skills against the
+  stack and the role, experience level next to the owner's, shared daytime hours from
+  the two IANA zones on the idea's Saturday; label Strong / Good / Partial from fixed
+  rules; nothing ranked or filtered. Orchestrator read the three queries: viewer fit only
+  for a signed-in viewer with a completed profile and never for own idea or own team;
+  requester fit only for the idea's owner and only pending requests; only skills, level
+  and time zone are selected. No existing test changed. Branch with main (including the
+  hardening merge) merged in, and again on main after the merge: lint 0, type-check 0,
+  vitest 52 files / 634 tests, build 0, Playwright 177 passed / 4 skipped.
+  Not checked by hand in a browser yet. Now building: F-13 notifications (the one schema
+  change in progress) and F-14 dashboard, each on its own branch.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
