@@ -52,9 +52,15 @@ export type ReliabilityResult =
       explanation: ReliabilityExplanation;
     };
 
-/** The two sentences shown on the profile. */
-export const RELIABILITY_EXPLANATION =
-  "This is the share of \u201ctook part\u201d answers from teammates, counting only finished weekends where at least two different teammates answered, plus two neutral starting answers (one yes, one no) so a single weekend cannot give 100%. A teammate who answers again on a later team counts half the second time, a third the third time and so on, so building with the same friend again adds little.";
+/** How the score is worked out, as shown on the profile: a lead sentence plus the rules. */
+export const RELIABILITY_EXPLANATION = {
+  lead: "The share of \u201ctook part\u201d answers from teammates.",
+  points: [
+    "Only finished weekends where at least two different teammates answered count.",
+    "Two neutral starting answers (one yes, one no) are added, so a single weekend cannot give 100%.",
+    "A teammate who answers again on a later team counts half the second time, a third the third time and so on, so building with the same friend again adds little.",
+  ],
+} as const;
 
 type WeightedVote = ReliabilityVote & { weight: number };
 

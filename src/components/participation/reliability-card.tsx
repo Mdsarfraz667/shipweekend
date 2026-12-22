@@ -47,12 +47,19 @@ export async function ReliabilityCard({ userId }: ReliabilityCardProps) {
         ) : (
           <p className="text-xl font-bold">Not enough data yet</p>
         )}
-        <p className="text-sm text-ink-muted">
-          {result.status === "NOT_ENOUGH_DATA"
-            ? "A score appears after a finished weekend where at least two different teammates have answered. "
-            : null}
-          {RELIABILITY_EXPLANATION}
-        </p>
+        <div className="space-y-1 text-sm text-ink-muted">
+          {result.status === "NOT_ENOUGH_DATA" ? (
+            <p>A score appears after a finished weekend where at least two different teammates have answered.</p>
+          ) : null}
+          <p>
+            <span className="font-semibold text-ink">How it works:</span> {RELIABILITY_EXPLANATION.lead}
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            {RELIABILITY_EXPLANATION.points.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+        </div>
       </section>
     </Card>
   );
