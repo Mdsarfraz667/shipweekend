@@ -48,7 +48,7 @@ export async function JoinSection({ ideaId }: JoinSectionProps) {
     if (own) {
       return (
         <Card>
-          <JoinRequestStatus request={own} />
+          <JoinRequestStatus ideaId={ideaId} request={own} />
         </Card>
       );
     }

@@ -52,7 +52,7 @@ export function LinksSection({ team, isOwner }: PlanSectionProps) {
       <h2 id="links-heading" className="text-xl">
         Links
       </h2>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
         <dt className="font-semibold">Repository</dt>
         <dd className="min-w-0">
           {team.repoUrl ? <ExternalLink href={team.repoUrl} label={team.repoUrl} /> : <span className="text-ink-muted">Not set</span>}

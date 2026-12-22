@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { Field, Input, Select, SubmitButton, Textarea } from "@/components/ui";
+import { useActionState, useRef, useState } from "react";
+import { Field, Input, Select, SubmitButton, Textarea, useFocusFirstInvalid } from "@/components/ui";
 import { IDEA_LIMITS } from "@/config/ideas";
 import { IDEA_FORM_FIELDS, formatWeekend } from "@/lib/ideas-form";
 import type { IdeaFormState } from "@/server/actions/ideas";
@@ -44,6 +44,8 @@ function errorsFor(fieldErrors: Record<string, string[]> | undefined, field: str
 export function IdeaForm({ action, initialValues, weekendOptions, submitLabel, pendingLabel }: IdeaFormProps) {
   const [state, formAction] = useActionState<IdeaFormState, FormData>(action, {});
   const [values, setValues] = useState(initialValues);
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusFirstInvalid(formRef, state);
   const set = (field: keyof Omit<IdeaFormValues, "roles">) => (value: string) =>
     setValues((current) => ({ ...current, [field]: value }));
 
@@ -53,7 +55,7 @@ export function IdeaForm({ action, initialValues, weekendOptions, submitLabel, p
   const errors = state.fieldErrors;
 
   return (
-    <form action={formAction} className="space-y-6" noValidate aria-describedby={state.message ? "idea-form-message" : undefined}>
+    <form ref={formRef} action={formAction} className="space-y-6" noValidate aria-describedby={state.message ? "idea-form-message" : undefined}>
       {state.message ? (
         <p id="idea-form-message" role="alert" className="rounded-md bg-danger-soft px-4 py-3 font-medium text-danger">
           {state.message}

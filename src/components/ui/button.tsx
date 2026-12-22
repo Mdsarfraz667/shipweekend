@@ -17,7 +17,8 @@ const variants: Record<ButtonVariant, string> = {
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: "text-sm px-3 min-h-9",
+  // 44px tall on phones (touch target), 36px from the sm breakpoint up.
+  sm: "text-sm px-3 min-h-11 sm:min-h-9",
   md: "text-base px-4 min-h-11",
 };
 

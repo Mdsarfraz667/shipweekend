@@ -32,6 +32,7 @@ export function TasksSection({ teamId, tasks, members, isMember }: TasksSectionP
 
       {tasks.length === 0 ? (
         <EmptyState
+          headingLevel={3}
           title="No tasks yet"
           description={isMember ? "Break the goal into a few small tasks below." : "The team has not added any tasks."}
         />
@@ -76,6 +77,7 @@ export function UpdatesSection({ teamId, updates, isMember }: UpdatesSectionProp
       {isMember ? <PostUpdateForm teamId={teamId} /> : null}
       {updates.length === 0 ? (
         <EmptyState
+          headingLevel={3}
           title="No updates yet"
           description={isMember ? "Post a short note when something works." : "The team has not posted any updates."}
         />

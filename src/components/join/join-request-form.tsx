@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useId } from "react";
-import { Field, SubmitButton, Textarea } from "@/components/ui";
+import { useActionState, useEffect, useId, useRef } from "react";
+import { Field, SubmitButton, Textarea, useFocusFirstInvalid } from "@/components/ui";
 import { JOIN_LIMITS } from "@/config/join";
 import { requestToJoinAction, type JoinFormState } from "@/server/actions/join-requests";
+import { clearRequestSent, markRequestSent } from "./sent-flag";
 
 export type JoinRequestFormProps = {
   ideaId: string;
@@ -22,6 +23,13 @@ export function JoinRequestForm({ ideaId, roles }: JoinRequestFormProps) {
   const roleErrorId = `${uid}-role-error`;
   const roleError = state.fieldErrors?.roleSlotId?.[0];
   const selected = state.values?.roleSlotId ?? (roles.length === 1 ? roles[0]!.id : "");
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusFirstInvalid(formRef, state);
+
+  // The request failed: the status that would confirm it will not appear.
+  useEffect(() => {
+    if (state.status === "error") clearRequestSent(ideaId);
+  }, [state, ideaId]);
 
   if (state.status === "success") {
     return (
@@ -32,11 +40,24 @@ export function JoinRequestForm({ ideaId, roles }: JoinRequestFormProps) {
   }
 
   return (
-    <form action={action} className="space-y-4" aria-labelledby={`${uid}-title`} noValidate>
+    <form
+      ref={formRef}
+      action={action}
+      onSubmit={() => markRequestSent(ideaId)}
+      className="space-y-4"
+      aria-labelledby={`${uid}-title`}
+      noValidate
+    >
       <h2 id={`${uid}-title`} className="text-lg font-bold">
         Request to join
       </h2>
-      <fieldset className="space-y-2" aria-describedby={roleError ? roleErrorId : undefined}>
+      <fieldset
+        role="radiogroup"
+        aria-required="true"
+        aria-invalid={roleError ? true : undefined}
+        aria-describedby={roleError ? roleErrorId : undefined}
+        className="space-y-2"
+      >
         <legend className="text-sm font-semibold">
           Role<span className="text-danger" aria-hidden="true"> *</span>
         </legend>

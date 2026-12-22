@@ -6,6 +6,7 @@ export default function TeamError({ error, retry }: { error: unknown; retry: () 
   const digest = error instanceof Error && "digest" in error ? String(error.digest) : null;
   return (
     <ErrorState
+      headingLevel={1}
       title="The team page could not be loaded"
       description={
         <>

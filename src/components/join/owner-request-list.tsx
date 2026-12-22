@@ -37,7 +37,7 @@ export function OwnerRequestList({ ideaId, pending, decided = [] }: OwnerRequest
         Join requests <span className="font-normal text-ink-muted">({pending.length} pending)</span>
       </h2>
       {pending.length === 0 ? (
-        <EmptyState title="No pending requests" description="When developers ask to join, they show up here." />
+        <EmptyState headingLevel={3} title="No pending requests" description="When developers ask to join, they show up here." />
       ) : (
         <ul className="space-y-3">
           {pending.map((request) => (

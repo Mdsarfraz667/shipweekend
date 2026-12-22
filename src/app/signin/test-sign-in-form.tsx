@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
-import { Field, Input, SubmitButton } from "@/components/ui";
+import { useActionState, useRef } from "react";
+import { Field, Input, SubmitButton, useFocusFirstInvalid } from "@/components/ui";
 import { testSignIn, type TestSignInState } from "@/server/auth/actions";
 import { HAS_CALLBACK_FIELD } from "./sign-in-target";
 
@@ -14,9 +14,11 @@ const GATE_OPTIONS = [
 /** Development / Playwright only. Rendered only when isTestLoginEnabled() is true. */
 export function TestSignInForm({ callbackUrl, hasCallbackUrl }: { callbackUrl: string; hasCallbackUrl: string }) {
   const [state, action] = useActionState<TestSignInState, FormData>(testSignIn, {});
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusFirstInvalid(formRef, state);
 
   return (
-    <form action={action} className="space-y-4" aria-labelledby="test-signin-title" noValidate>
+    <form ref={formRef} action={action} className="space-y-4" aria-labelledby="test-signin-title" noValidate>
       <h2 id="test-signin-title" className="text-lg">
         Test sign-in
       </h2>

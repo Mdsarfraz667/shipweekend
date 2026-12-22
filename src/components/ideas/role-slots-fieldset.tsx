@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button, Field, Input } from "@/components/ui";
 import { IDEA_LIMITS } from "@/config/ideas";
 import { IDEA_FORM_FIELDS } from "@/lib/ideas-form";
@@ -42,6 +42,14 @@ export function RoleSlotsFieldset({ initialRows, fieldErrors = {} }: RoleSlotsFi
     (initialRows.length > 0 ? initialRows : [{ id: "", name: "" }]).map((row, i) => ({ ...row, key: `row-${i}` })),
   );
   const [nextKey, setNextKey] = useState(rows.length);
+  /** Element id to focus after the next render: the new row after "Add", a sensible neighbour after "Remove". */
+  const focusAfterRender = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusAfterRender.current) return;
+    document.getElementById(focusAfterRender.current)?.focus();
+    focusAfterRender.current = null;
+  });
 
   const visible: KeyedRow[] = hydrated
     ? rows
@@ -56,8 +64,14 @@ export function RoleSlotsFieldset({ initialRows, fieldErrors = {} }: RoleSlotsFi
 
   const rename = (key: string, name: string) =>
     setRows((current) => current.map((row) => (row.key === key ? { ...row, name } : row)));
-  const remove = (key: string) => setRows((current) => current.filter((row) => row.key !== key));
+  const remove = (key: string) => {
+    const index = rows.findIndex((row) => row.key === key);
+    // The removed row's button disappears with it: continue from the row that takes its place.
+    focusAfterRender.current = `role-${Math.max(0, Math.min(index, rows.length - 2))}`;
+    setRows((current) => current.filter((row) => row.key !== key));
+  };
   const add = () => {
+    focusAfterRender.current = `role-${rows.length}`;
     setRows((current) => [...current, { id: "", name: "", key: `new-${nextKey}` }]);
     setNextKey((n) => n + 1);
   };
@@ -95,6 +109,12 @@ export function RoleSlotsFieldset({ initialRows, fieldErrors = {} }: RoleSlotsFi
                   placeholder={index === 0 ? "e.g. Frontend" : undefined}
                   autoComplete="off"
                   {...p}
+                  {...(index === 0 && groupError
+                    ? {
+                        "aria-invalid": true as const,
+                        "aria-describedby": [p["aria-describedby"], "roles-error"].filter(Boolean).join(" "),
+                      }
+                    : {})}
                 />
               )}
             </Field>
