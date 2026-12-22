@@ -187,3 +187,24 @@ export async function seedTask(
   );
   return taskId;
 }
+
+/** A notification row for `userId` (F-13), unread unless `read`. Returns its id. */
+export async function seedNotification(
+  pool: Pool,
+  options: {
+    userId: string;
+    type: "JOIN_REQUEST_RECEIVED" | "JOIN_REQUEST_ACCEPTED" | "JOIN_REQUEST_DECLINED" | "TEAM_STARTED" | "DEMO_SUBMITTED";
+    actorId?: string | null;
+    ideaId?: string | null;
+    teamId?: string | null;
+    read?: boolean;
+  },
+): Promise<string> {
+  const id = newId();
+  await pool.query(
+    `INSERT INTO "Notification" (id, "userId", type, "actorId", "ideaId", "teamId", "createdAt", "readAt")
+     VALUES ($1, $2, $3::"NotificationType", $4, $5, $6, ${UTC_NOW}, CASE WHEN $7 THEN ${UTC_NOW} END)`,
+    [id, options.userId, options.type, options.actorId ?? null, options.ideaId ?? null, options.teamId ?? null, Boolean(options.read)],
+  );
+  return id;
+}
