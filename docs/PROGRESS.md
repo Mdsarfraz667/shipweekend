@@ -110,25 +110,42 @@ After the accessibility branch (feat/11d-a11y) is merged and before `git tag v1-
 6. Stop the dev server when done. One browser run at a time, using the shared lock.
    Then final verification and tag v1-core.
 
-## After DEFINITION OF DONE (owner instruction, 2026-12-22 ~03:00) — do not stop
+## After v1-core (owner instruction, 2026-12-23 ~02:40; replaces the 2026-12-22 list) — do not stop
 
-1. `git tag v1-core` on the finished state. Never rewrite or delete that tag.
-2. One hardening pass: a fresh subagent reviews the whole app for missing server-side
-   permission checks, unvalidated input and untested paths. Fix real bugs only, each
-   with a test.
-3. New features, one at a time, in this order: (a) explainable teammate matching by
-   skills, level and timezone; (b) GitHub webhook handler for repo activity on the team
-   page, signature-checked, tested with mocked payloads; (c) live team updates on the
-   team page; (d) own ideas, e.g. notifications for join requests, idea search, weekend
-   countdown and reminders, owner dashboard, shareable demo cards.
-4. Never build: built-in chat, video calls, a code editor, payments.
-5. Per feature: short spec in docs/FEATURES.md (what, why chosen, how tested) BEFORE
-   building; an Opus subagent on its own branch; merge only if lint, type-check, full
-   test suite, Playwright and production build pass and no existing test was weakened
-   or deleted; after 3 failed attempts abandon the branch, note it in docs/BLOCKED.md,
-   pick the next.
-6. Schema changes one at a time, with a migration, never in parallel.
-7. Update this file and the README after each merge. Keep going until the owner replies.
+Resume rule: after any interruption, read this file and `git log`, check which branches
+are unmerged, and continue from there without redoing merged work.
+
+1. Finish v1-core: manual-pass fixes merged, final full verification, honest report,
+   secret scan repeated, then `git tag v1-core`. Never move or delete that tag.
+2. Free disk space (the drive was 92% full): remove worktrees, local branches, `.next`
+   folders and per-worktree test databases that are fully merged.
+3. One hardening pass: a fresh subagent reviews the whole app as a strict senior
+   engineer for missing server-side permission checks, unvalidated input and untested
+   paths. Real bugs only, each with a test.
+4. New features, one at a time, in this order:
+   1. Explainable teammate matching on the idea page and browse page: why a developer
+      fits a role (skills overlap, experience level, timezone overlap in hours), in
+      plain words. Tag `v1.1-matching`.
+   2. In-app notifications: a bell with unread count for join request received,
+      accepted, declined, team started, demo submitted. Tag `v1.2-notifications`.
+   3. Owner dashboard: my ideas, pending requests across them, my teams and their stage.
+   4. Idea search by text, weekend countdown and "starts in N days" on idea and team pages.
+   5. GitHub webhook handler for repo activity on the team page, signature-checked,
+      tested with mocked payloads only.
+   6. Live team updates on the team page.
+   Then own choices: whatever most helps a developer form a team, ship on the weekend,
+   or show proof of work. Never build: chat, video calls, a code editor, payments.
+5. Rules for every new feature: spec in docs/FEATURES.md first (what, why, how tested);
+   own branch, Opus subagent; at most 3 subagents, one Playwright run at a time through
+   the shared lock, drop to 1 if load causes timeouts; check the branch with main merged
+   in; merge only if lint, type-check, all tests, build and Playwright pass and no
+   existing test was weakened or deleted; re-run everything on main after the merge;
+   never leave main red, revert instead; schema changes one at a time with a migration;
+   every permission on the server, Zod on all input, loading/empty/error states,
+   keyboard and screen-reader accessible, works at 320px; after each merge tag it and
+   update this file, README and docs/INTERVIEW_NOTES.md; after 3 failed attempts abandon
+   the branch, note it in docs/BLOCKED.md, move on. Never print, log or commit `.env`
+   values. Do not push or deploy.
 
 ## Log
 
