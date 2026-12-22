@@ -31,7 +31,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | # | Feature | State | Branch | Merged commit |
 |---|---|---|---|---|
 | 1 | Setup, CI, sign-in, layout, design tokens (+ full schema, test setup) | **merged** | feat/01-foundation | caafc83 |
-| 2 | Profile + public profile | built, branch checks green; merge in progress | feat/02-profile | — |
+| 2 | Profile + public profile | **merged** | feat/02-profile | 066bc80 |
 | 3 | GitHub experience gate | **merged** | feat/03-gate | db99424 |
 | 4 | Post / edit / close idea | built; back with a subagent to update to main (real gate) | feat/04-ideas | — |
 | 5 | Browse, filter, paginate ideas | built; same branch as 4 | feat/04-ideas | — |
@@ -164,20 +164,41 @@ it before it is merged, not only as it was written (see the log entry for featur
   went back to a subagent. Orchestrator mistake: the branch should have been checked
   with main merged in first. That is now the rule.
 
+- 2026-12-22 11:55 — Pool fix (f0d45b5) and feature 2 (066bc80) merged. Orchestrator read
+  the profile service, action and public query (the user id always comes from the session;
+  the public profile exposes no email, id or gate numbers) and the sign-in change (users
+  with no explicit destination go through /onboarding; the target is always internal).
+  Profile branch with main merged in: lint 0, type-check 0, vitest 352/352, build 0,
+  Playwright 62 passed / 3 skipped. On main after both merges: lint 0, type-check 0,
+  vitest 352/352, build 0, Playwright run twice: 62 passed / 3 skipped both times
+  (the 3 skips are keyboard tests that run on desktop only). The pool failure did not recur.
+
 ## Verification output
 
-Latest full run on `main` at caafc83 (2026-12-22 02:51):
+Latest full run on `main` at 066bc80 (2026-12-22 11:55):
 
 ```
-$ eslint . --max-warnings=0                      -> exit 0, no output
-$ next typegen && tsc --noEmit                   -> Types generated successfully, exit 0
-$ vitest run                                     -> Test Files 11 passed (11) / Tests 99 passed (99)
-$ next build                                     -> exit 0 (routes: /, /_not-found, /api/auth/[...nextauth], /settings/profile, /signin, Proxy)
-$ playwright test                                -> 16 passed, 1 skipped (skip-link keyboard test on the phone project, skipped on purpose)
+$ eslint . --max-warnings=0        -> exit 0
+$ next typegen && tsc --noEmit     -> exit 0
+$ vitest run                       -> Test Files 26 passed (26) / Tests 352 passed (352)
+$ next build                       -> exit 0
+$ playwright test                  -> 62 passed, 3 skipped (1.3m); second run 62 passed, 3 skipped (1.2m)
 ```
 
 ## Honest report
 
-Works: sign-in via the test path, sign-out, protected-page redirect, base layout, the full
-database schema with its constraints. Not built yet: features 2-11. Untested: real GitHub
-sign-in (see BLOCKED.md B-001).
+(Interim, 2026-12-22 11:55. Replaced by the final report when the work is done.)
+
+Works on main, with tests: test sign-in and sign-out, protected-page redirects, profile
+editing, onboarding and public profiles, the GitHub gate with a mocked GitHub, the team
+page (goal, links, tasks, updates, start), demo gallery and demo pages, the
+participation and reliability services.
+
+Built but not on main: posting and browsing ideas, join requests and the race test.
+
+Not yet wired into pages (so never seen in a browser): the gate panel on the profile
+settings page, the demo form and participation section on the team page, shipped
+projects and reliability on public profiles.
+
+Not started: seed script, README, SETUP_FOR_HUMAN, INTERVIEW_NOTES, the full-flow
+Playwright test. Untested: real GitHub sign-in (BLOCKED.md B-001); CI has never run on GitHub.
