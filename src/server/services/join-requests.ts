@@ -204,7 +204,8 @@ export async function requestToJoin(
 
 type Tx = Prisma.TransactionClient;
 
-const TX_OPTIONS = {
+/** Transaction settings for every transaction that locks a Team row (also used by startTeam). */
+export const TEAM_LOCK_TX_OPTIONS = {
   maxWait: JOIN_TX.maxWaitMs,
   timeout: JOIN_TX.timeoutMs,
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
@@ -218,14 +219,14 @@ async function findRequestForDecision(requestId: string) {
   });
 }
 
-type LockedTeam = { id: string; status: string; memberCount: number };
+export type LockedTeam = { id: string; status: string; memberCount: number };
 
 /**
  * Step 1 of PLAN §6: lock the team row. Every accept/decline for this team queues here,
  * so the reads that follow cannot be invalidated by another decision before we commit.
  * `lock_timeout` makes a stuck wait fail fast (55P03) instead of hanging.
  */
-async function lockTeam(tx: Tx, teamId: string): Promise<LockedTeam | null> {
+export async function lockTeam(tx: Tx, teamId: string): Promise<LockedTeam | null> {
   await tx.$queryRaw`SELECT set_config('lock_timeout', ${`${JOIN_TX.lockTimeoutMs}ms`}, true)`;
   const rows = await tx.$queryRaw<LockedTeam[]>`
     SELECT "id", "status"::text AS "status", "memberCount"
@@ -282,7 +283,7 @@ export async function acceptRequest(
   if (!teamId) return err("NOT_FOUND", "This idea has no team.");
 
   try {
-    return await db.$transaction((tx) => acceptUnderLock(tx, { actorId, requestId: id, teamId, now: deps.now() }), TX_OPTIONS);
+    return await db.$transaction((tx) => acceptUnderLock(tx, { actorId, requestId: id, teamId, now: deps.now() }), TEAM_LOCK_TX_OPTIONS);
   } catch (error) {
     return translateOrThrow(error);
   }
@@ -392,7 +393,7 @@ export async function declineRequest(
       });
       if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
       return ok({ requestId: id, ideaId: request.ideaId });
-    }, TX_OPTIONS);
+    }, TEAM_LOCK_TX_OPTIONS);
   } catch (error) {
     return translateOrThrow(error);
   }
