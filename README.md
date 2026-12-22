@@ -21,6 +21,13 @@ idea is closed or the team starts without you), your team starting, and a teamma
 submitting the demo. Each links to the idea or team page; you mark them read one by one or
 all at once. In-app only: no email, no polling.
 
+A team's page also shows **Repo activity**: pushes, pull requests opened, merged or closed,
+and the setup ping, delivered by a GitHub webhook that the team owner adds to the
+repository (the Links card shows the payload URL and steps). Deliveries are verified with
+an HMAC signature before anything is read, matched to the team by its saved repository
+link, and stored as a few short fields; the app never calls GitHub for this. It has only
+been tested with mocked, signed deliveries: no real GitHub delivery has been received yet.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
@@ -86,6 +93,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
 | `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored when `NODE_ENV=production`. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
+| `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
 | `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
@@ -146,7 +154,7 @@ Usernames to try with the test sign-in (pick the matching gate option):
 |---|---|---|
 | `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline; 3 unread notifications |
 | `seed-dan` | Passes | Owner of a forming team with a goal, ready to start |
-| `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form) |
+| `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form, 4 repo activity events) |
 | `seed-finn` | Passes | Shipped demo in the gallery, reliability score on `/u/seed-finn` |
 | `seed-ben` | Passes | "Your request: Pending" on seed-ana's idea; owner of an open idea with one role filled |
 | `seed-kai` | Passes | Member of seed-eve's team; the join form on seed-ben's open idea |
@@ -285,8 +293,10 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   plus 2.2 AA rules such as target size) on every route at 320–1280 px, and keyboard-only
   Playwright tests. No real screen reader (VoiceOver, NVDA) session has been run
   (`docs/notes/11d-a11y.md`).
-- **Not built**: chat, video calls, a code editor, payments (never, by design). GitHub
-  webhooks and live team updates are planned after v1-core (`docs/FEATURES.md`).
+- **Not built**: chat, video calls, a code editor, payments (never, by design). Live team
+  updates are planned after v1-core (`docs/FEATURES.md`).
+- **The GitHub webhook has never received a real delivery.** It is tested with mocked,
+  signed payloads only; GitHub needs a public URL (`docs/SETUP_FOR_HUMAN.md` §8).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
 
@@ -302,3 +312,31 @@ plain next-step sentence ("Set the goal", "Submit the demo before Monday 00:00 U
 (`src/config/dashboard.ts`) with "and N more". Data: `src/server/queries/dashboard.ts`
 (filtered by the session user id); next step: `src/lib/next-step.ts` (pure, injected
 clock). See `docs/DECISIONS.md` D-022.
+
+## Repo activity from a GitHub webhook (F-16)
+
+`POST /api/webhooks/github` (`src/app/api/webhooks/github/route.ts`) receives GitHub
+`ping`, `push` and `pull_request` deliveries and shows them on `/teams/[id]` under
+**Repo activity** (newest 20, public like the repository link). The owner's Links card has
+a "Connect repo activity" block with the payload URL (`AUTH_URL` + the route) and the steps
+to add the webhook; setup for the operator is in `docs/SETUP_FOR_HUMAN.md` §8. Pure
+helpers: `src/lib/github-webhook.ts`; storage: `src/server/services/repo-events.ts`
+(`RepoEvent` table, migration `20261222231925_repo_events`); read:
+`src/server/queries/repo-events.ts`. See `docs/DECISIONS.md` D-024.
+
+Security notes:
+
+- **Signature first.** The raw body is read once as bytes (capped at 1 MB → 413) and
+  `X-Hub-Signature-256` is checked as HMAC SHA-256 with `crypto.timingSafeEqual` before
+  any parsing. Missing, wrong, `sha1=` or malformed signatures → 401. No secret configured
+  → 503 and nothing stored.
+- **One app-wide secret** (`GITHUB_WEBHOOK_SECRET`) from the environment; never committed,
+  rendered or logged. The owner's page says whether it is configured, never what it is.
+- **A valid signature is not enough to write.** The payload's repository must normalise to
+  the saved `repoUrl` of a STARTED or SHIPPED team; otherwise 202 and nothing stored.
+- **Replays are no-ops**: unique `(deliveryId, teamId)` + `ON CONFLICT DO NOTHING` → 200,
+  one row, also for concurrent duplicates.
+- **Only short, validated text is stored** (login pattern, branch ≤ 255, first commit line
+  and PR title ≤ 200, links only if `https://github.com/…`), rendered as React text.
+- **No session, cookies or CSRF token** on this route (the signature is the
+  authentication); `src/proxy.ts` does not run for `/api`. The route never calls GitHub.
