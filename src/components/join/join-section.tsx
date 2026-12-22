@@ -1,6 +1,7 @@
 import "server-only";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { GateStatus } from "@/generated/prisma/client";
 import { ButtonLink, Card } from "@/components/ui";
 import { getCurrentUser } from "@/server/auth/session";
 import {
@@ -15,10 +16,16 @@ import { OwnerRequestList } from "./owner-request-list";
 
 export type JoinSectionProps = { ideaId: string };
 
+const GATE_NOTES: Partial<Record<GateStatus, string>> = {
+  UNCHECKED: "We will check your GitHub experience when you send the request.",
+  ERROR: "Our last GitHub check could not finish. We will try again when you send the request.",
+};
+
 /**
  * The join area of /ideas/[id]. Reads the viewer and the data, then renders:
  * owner → OwnerRequestList · member → nothing · own request → its status ·
- * signed out → sign-in link · gate not passed → profile link · otherwise → JoinRequestForm.
+ * signed out → sign-in link · gate FAILED → profile link · otherwise → JoinRequestForm
+ * (with a note when the gate is UNCHECKED/ERROR: sending the request runs the GitHub check).
  * Display only: every rule is enforced again by the service on submit.
  */
 export async function JoinSection({ ideaId }: JoinSectionProps) {
@@ -70,18 +77,15 @@ export async function JoinSection({ ideaId }: JoinSectionProps) {
       </Notice>
     );
   }
-  if (gate !== "PASSED") {
-    return (
-      <Notice title="Verify your GitHub experience">
-        <p>We need to check your GitHub experience before you can request to join.</p>
-        <ProfileLink>Check it on your profile</ProfileLink>
-      </Notice>
-    );
-  }
+  if (gate === null) return null;
 
+  // UNCHECKED / ERROR: the service runs one GitHub check when the request is sent
+  // (requireEligibleDeveloper), so show the form with a note instead of a dead end.
+  const gateNote = GATE_NOTES[gate];
   const openRoles = data.roles.filter((role) => !role.filled).map(({ id, name }) => ({ id, name }));
   return (
     <Card>
+      {gateNote ? <p className="mb-3 text-sm text-ink-muted">{gateNote}</p> : null}
       <JoinRequestForm ideaId={ideaId} roles={openRoles} />
     </Card>
   );
