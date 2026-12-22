@@ -286,6 +286,31 @@ are unmerged, and continue from there without redoing merged work.
 - 2026-12-23 03:40 — Hardening pass started (Opus subagent, `fix/hardening`). Spec for
   the first new feature written: docs/FEATURES.md F-12, explainable matching.
 
+- 2026-12-23 — Hardening pass merged (ff19a01). A fresh Opus subagent reviewed every
+  action, service, query, page and the auth code. Real bugs fixed, each with a test that
+  failed before the fix:
+  1. Starting a team left pending join requests PENDING for ever (requester kept
+     reading "not decided yet", owner kept Accept buttons that always failed). Start now
+     declines them in its locked transaction.
+  2. `requestToJoin` checked "open, forming, role free" and then inserted without the
+     team lock, so a close, start, role removal or last accept landing in between left a
+     request that could never be accepted (or one silently deleted). The insert now
+     re-checks under the same Team row lock as close, start, edit and accept.
+  3. `updateIdea` / `closeIdea` took the idea id as an unvalidated bound argument; a
+     hand-made call with a non-string threw a raw Prisma error (500). Now parsed with
+     Zod; no data could be changed through this.
+  One existing assertion changed: in `teams-start-lock.test.ts` the request left behind
+  when a start beats an accept is now DECLINED, not PENDING (that was bug 1).
+  New tests also cover `getIdeaDetail` (public fields only). Orchestrator read the diff
+  and ran the branch with main merged in: lint 0, type-check 0, vitest 49 files / 595
+  tests, build 0, race loop "all 20 runs passed in 76s", Playwright 167 passed /
+  4 skipped. Main after the merge is the same tree as the checked branch.
+  Found and left (low): a GitHub login reused by another account blocks that sign-in
+  until the first user signs in again (production only, untestable here); requests and
+  accepts are still possible on an idea whose weekend has passed if it is still open
+  and forming; two gate re-checks at the same instant can both pass the 60 s cooldown.
+  Worktree, branch and its test databases removed.
+
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
 How it was done: `pnpm install --frozen-lockfile`, `pnpm db:deploy`, `pnpm db:seed`,

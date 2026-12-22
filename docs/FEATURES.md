@@ -106,3 +106,45 @@ a later feature).
   empty state; axe; 320px.
 
 **Outcome.** (pending)
+
+## F-14 Owner dashboard (tag `v1.3-dashboard`)
+
+**What.** One private page, `/dashboard` ("My weekend"), linked from the header for
+signed-in users, with three sections:
+
+1. **Pending requests** across all the viewer's ideas, oldest first: requester, role,
+   idea, message, when; Accept and Decline right there (the same server actions as on
+   the idea page, so every rule and lock is the same).
+2. **My ideas**: every idea the viewer owns, with its state (the same words as the idea
+   badge: Open, Team full, Building, Shipped, Weekend over, Closed), members "2 of 4",
+   pending-request count, weekend date, links to the idea and team pages.
+3. **My teams**: every team the viewer is on (owned or joined), with role, stage, the
+   goal, tasks done "1 of 5", whether a demo is in, and what to do next in one plain
+   sentence ("Set the goal", "Start the team", "Submit the demo before Monday 00:00
+   UTC", "Confirm who took part").
+   Also **My requests**: the viewer's own join requests that are still pending.
+
+Empty states say what to do ("Post an idea" / "Browse ideas").
+
+**Why.** An owner with two ideas, or a developer on two teams, has to open each page to
+find what is waiting. On a 48-hour clock the thing that matters is "what needs me now".
+Everything on the page already exists; this is one place to see it.
+
+**Design.** No schema change. One query module `src/server/queries/dashboard.ts`, all
+filtered by the session user id on the server; the "next step" sentence is a pure
+function of team state and time (`src/lib/next-step.ts`). Lists are capped (newest 50
+ideas/teams, 100 pending requests) with a count when more exist. Accept/Decline reuse
+the existing actions and revalidate the dashboard.
+
+**How it is tested.**
+
+- Unit: the next-step sentence for every team state and around the Monday boundary.
+- Integration (real PostgreSQL): the query returns only the viewer's ideas, teams and
+  requests; another user's pending requests never appear; counts are right; signed-in
+  user with nothing gets empty lists; no private field of other users (email, gate
+  numbers) in the serialized result.
+- Playwright, desktop and phone: owner sees a pending request and accepts it from the
+  dashboard, the member count changes; member sees the team and its next step;
+  empty state for a fresh user; signed-out visit redirects to sign-in; axe; 320px.
+
+**Outcome.** (pending)
