@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { LatestDemos, LatestDemosSkeleton } from "@/components/home/latest-demos";
-import { OpenIdeasSlot } from "@/components/home/open-ideas-slot";
+import { OpenIdeasSkeleton, OpenIdeasSlot } from "@/components/home/open-ideas-slot";
 import { ButtonLink } from "@/components/ui";
 
 const STEPS = [
@@ -44,7 +44,9 @@ export default function HomePage() {
         </ol>
       </section>
 
-      <OpenIdeasSlot />
+      <Suspense fallback={<OpenIdeasSkeleton />}>
+        <OpenIdeasSlot />
+      </Suspense>
 
       <Suspense fallback={<LatestDemosSkeleton />}>
         <LatestDemos />

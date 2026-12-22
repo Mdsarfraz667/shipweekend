@@ -5,15 +5,20 @@ import { signOutAction } from "@/server/auth/actions";
 import { Avatar } from "./avatar";
 import { NavLink } from "./nav-link";
 
-type NavItem = { href: string; label: string };
+type NavItem = { href: string; label: string; excludes?: readonly string[] };
 
-// "Ideas" predates this list; no new ideas links are added until the ideas routes land.
+const POST_IDEA_HREF = "/ideas/new";
+
+// /ideas/new has its own link, so "Ideas" is not marked current there.
 const NAV: readonly NavItem[] = [
-  { href: "/ideas", label: "Ideas" },
+  { href: "/ideas", label: "Ideas", excludes: [POST_IDEA_HREF] },
   { href: "/demos", label: "Demos" },
 ];
 
-const SIGNED_IN_NAV: readonly NavItem[] = [{ href: "/settings/profile", label: "Profile" }];
+const SIGNED_IN_NAV: readonly NavItem[] = [
+  { href: POST_IDEA_HREF, label: "Post an idea" },
+  { href: "/settings/profile", label: "Profile" },
+];
 
 export async function SiteHeader() {
   const user = await getCurrentUser();
@@ -39,7 +44,9 @@ export async function SiteHeader() {
           <ul className="flex flex-wrap gap-1">
             {items.map((item) => (
               <li key={item.href}>
-                <NavLink href={item.href}>{item.label}</NavLink>
+                <NavLink href={item.href} excludes={item.excludes}>
+                  {item.label}
+                </NavLink>
               </li>
             ))}
           </ul>
