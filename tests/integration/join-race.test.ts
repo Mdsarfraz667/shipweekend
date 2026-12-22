@@ -25,7 +25,12 @@ const REQUESTERS_PER_SLOT = 4;
 const SECOND_SCENARIO_REQUESTS = 10;
 /** Gated iterations must see at least this many backends waiting on the team lock. */
 const MIN_OBSERVED_LOCK_WAITERS = 2;
-const GATE_WAIT_MS = 1_500;
+/**
+ * Upper bound on how long the held lock waits for the accepts to queue. The loop releases as
+ * soon as all pooled connections are queued (normally a few ms); the bound only matters on an
+ * overloaded machine, where 1.5 s once let the lock go before any transaction had started.
+ */
+const GATE_WAIT_MS = 10_000;
 const POLL_MS = 5;
 const TEST_TIMEOUT_MS = 180_000;
 
