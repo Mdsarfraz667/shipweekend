@@ -274,7 +274,7 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   plus 2.2 AA rules such as target size) on every route at 320–1280 px, and keyboard-only
   Playwright tests. No real screen reader (VoiceOver, NVDA) session has been run
   (`docs/notes/11d-a11y.md`).
-- **Not built** (by design): webhooks, teammate matching, live updates, chat, video,
-  code editor, payments.
+- **Not built**: chat, video calls, a code editor, payments (never, by design). GitHub
+  webhooks and live team updates are planned after v1-core (`docs/FEATURES.md`).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
