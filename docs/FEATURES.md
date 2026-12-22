@@ -246,3 +246,55 @@ product is about, without anyone having to write an update.
   non-member does not; axe; 320px.
 
 **Outcome.** (pending)
+
+## F-17 Live team updates on the team page (tag `v1.6-live-team`)
+
+**What.** When a teammate adds or ticks a task, posts an update, joins, starts the
+team, submits the demo, or repo activity arrives, everyone who has the team page open
+sees it within a few seconds without reloading. A small "Live" indicator shows the
+connection state in words ("Live", "Reconnecting…"), and a polite status line says
+"Updated just now" when new content has arrived.
+
+**Why.** During the weekend the team page is the shared board. Today a member sees a
+teammate's progress only after a manual reload, so two people pick the same task.
+This is not chat: nothing new can be written through it; it only refreshes what the
+page already shows.
+
+**Design.**
+
+- `GET /api/teams/[id]/live` is a Server-Sent Events stream (Node.js runtime). It sends
+  no team content at all, only an opaque version string when the team's data has
+  changed. The browser then calls `router.refresh()`, so the server components render
+  again through the normal queries, and every permission rule (for example the chat
+  link for members only) is applied exactly as on a normal page load. Nothing private
+  can leak through the stream, and the stream needs no rules of its own beyond "the
+  team exists" (the team page is public).
+- The version is one cheap query: counts and newest timestamps of tasks, updates,
+  members, repo events, plus the team's status, goal, links and demo timestamp, hashed.
+  The server checks it every 3 seconds per open stream and sends an event only on
+  change, with a heartbeat comment every 25 seconds.
+- Limits: a stream closes itself after 5 minutes (the browser's `EventSource`
+  reconnects on its own); the client closes it while the tab is hidden and when the
+  weekend is over (nothing can change then); the id is validated; an unknown team
+  answers 404.
+- No schema change, no new dependency, no websocket server, no external service.
+  Without JavaScript the page works as before. A form the user is typing in is not
+  reset by a refresh (checked in the browser test).
+- Trade-off recorded: polling the database inside the stream is simpler than Postgres
+  `LISTEN/NOTIFY` and costs one small query per open page every 3 seconds; with many
+  viewers `LISTEN/NOTIFY` or a shared in-process poller would be the next step.
+
+**How it is tested.**
+
+- Unit: the version changes for each kind of change and is stable when nothing changes.
+- Integration (real PostgreSQL): the version query after each write (task add, toggle,
+  assign, update, join accept, start, demo, repo event, link change); the route answers
+  `text/event-stream`, sends the first version, sends a new one after a write (with a
+  short injected interval), sends nothing when nothing changed, closes at the time
+  limit, 404 for an unknown team, and never contains team text or the chat link.
+- Playwright, desktop and phone: two signed-in members in two browser contexts; one
+  posts an update and adds a task, the other sees both without reloading; text being
+  typed in the other's form survives the refresh; the "Live" indicator; a signed-out
+  visitor also gets the refresh but never the chat link; axe; 320px.
+
+**Outcome.** (pending)
