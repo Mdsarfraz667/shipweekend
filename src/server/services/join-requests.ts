@@ -188,14 +188,48 @@ export async function requestToJoin(
   }
 
   try {
-    const created = await db.joinRequest.create({
-      data: { ideaId, roleSlotId, userId: actorId, message, createdAt: deps.now() },
-      select: { id: true },
-    });
-    return ok({ requestId: created.id, ideaId });
+    return await db.$transaction(
+      (tx) => createRequestUnderLock(tx, { teamId: team.id, ideaId, roleSlotId, actorId, message, now: deps.now() }),
+      TEAM_LOCK_TX_OPTIONS,
+    );
   } catch (error) {
     return translateOrThrow(error);
   }
+}
+
+/**
+ * Re-checks the rules a concurrent close / start / edit / accept can change, under the Team
+ * row lock those all take, then inserts. Without the lock a close or start committing between
+ * the checks above and the INSERT left a PENDING request that could never be accepted.
+ */
+async function createRequestUnderLock(
+  tx: Prisma.TransactionClient,
+  args: { teamId: string; ideaId: string; roleSlotId: string; actorId: string; message: string | null; now: Date },
+): Promise<Result<RequestToJoinData>> {
+  const { teamId, ideaId, roleSlotId, actorId, message, now } = args;
+  const team = await lockTeam(tx, teamId);
+  if (!team) return err("NOT_FOUND", "That idea does not exist.");
+  const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true } });
+  if (!idea) return err("NOT_FOUND", "That idea does not exist.");
+  if (idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
+  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
+
+  const slot = await tx.roleSlot.findUnique({
+    where: { id: roleSlotId },
+    select: { ideaId: true, member: { select: { id: true } } },
+  });
+  if (!slot || slot.ideaId !== ideaId) return err("NOT_FOUND", MESSAGES.gone);
+  if (slot.member) return err("CONFLICT", "That role has already been filled.");
+  const memberRows = await tx.teamMember.count({ where: { teamId } });
+  if (Math.max(memberRows, team.memberCount) >= JOIN_LIMITS.maxTeamSize) {
+    return err("RULE_VIOLATION", MESSAGES.teamFull);
+  }
+
+  const created = await tx.joinRequest.create({
+    data: { ideaId, roleSlotId, userId: actorId, message, createdAt: now },
+    select: { id: true },
+  });
+  return ok({ requestId: created.id, ideaId });
 }
 
 // ---------------------------------------------------------------------------
