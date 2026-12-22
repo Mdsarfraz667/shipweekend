@@ -3,7 +3,8 @@
 For explaining the project out loud. Each feature: what was decided, what was rejected and
 why, and questions an interviewer is likely to ask, with short honest answers. Everything
 here was checked against the code on branch `feat/11c-seed-docs` (from `main` at
-`140821f`). File paths are given so you can open the code while answering.
+`140821f`). Section 11 and "What is not verified" were re-checked on `feat/11d-a11y`
+(from `main` at `b54fdb3`). File paths are given so you can open the code while answering.
 
 The one-sentence architecture, which most answers come back to:
 **pages read through queries; forms post to thin server actions; actions take the user id
@@ -337,12 +338,49 @@ are the last line of defence.**
 - **Integration test** runs the real seed twice against the test database and checks
   stable counts and ids, every stage, `memberCount` = real rows, no shared slots, expected
   reliability scores (86 and 25), and that the production guard throws before any write.
-- **Accessibility**: axe checks on the main pages (no serious/critical violations), 375 px
-  no-horizontal-scroll checks, skip link, keyboard-only form tests, heading order on the
-  team page (`tests/e2e/a11y.spec.ts`, `integration-*.spec.ts`).
-- **Full-flow Playwright test** (sign in, post, request, accept, start, submit demo, see it
-  in the gallery, at phone and desktop widths): being built by another agent on a separate
-  branch at the time of writing; not on this branch.
+- **Full-flow Playwright test** (`tests/e2e/full-flow.spec.ts`), run on both projects
+  (desktop 1280×800, phone 390×844), two tests in serial mode sharing one team:
+  1. Entirely through the UI, one browser context per person: the owner signs in from the
+     header link, completes onboarding, posts an idea with two roles; Alice finds it on
+     `/ideas` with the skill filter and requests Frontend; a third user opens the join form
+     while passing the gate, is flipped to FAILED by a fresh sign-in in another context, and
+     the submit is refused by the server ("does not meet the experience requirements") —
+     the test then reads the database to prove no request row exists, and after a reload
+     the page offers no form; Bob finds the idea with the open-role filter and requests
+     Backend; the owner accepts both (roles filled, "3 of 4 members", the refused user now
+     sees "This team is full."); on the team page Start is disabled until the goal is saved,
+     then the team starts; Alice adds a task and posts an update; Bob submits the demo; a
+     signed-out visitor pages through the gallery to the demo card, opens the detail page,
+     and sees the project with Alice's role on her profile ("Not enough data yet").
+  2. **The one database write**: confirming participation only opens after the weekend
+     ends (`deps.now() >= weekendEnd`, server clock), and test 1 could only post an idea
+     for an upcoming weekend (which is also what let it submit the demo). A test cannot wait
+     for a real weekend, so it moves the idea's `weekendDate` to a past Saturday with one
+     parameterised `UPDATE "Idea"`. Everything after that is UI again: the owner and Bob
+     each confirm Alice took part (neither gets a control for themself), and a signed-out
+     visitor sees 75% on Alice's reliability card (two distinct teammates on one team:
+     `round(100 × (1 + 2) / (2 + 2))`).
+  Every step waits on what a user would see; there are no fixed sleeps.
+- **Accessibility pass** (`docs/notes/11d-a11y.md`, `tests/e2e/a11y-routes.spec.ts`):
+  every route in its main states (signed out; owner, member, requester, non-member,
+  gate-failing and brand-new user; validation errors; not-found) is checked by axe with
+  the WCAG 2.0/2.1 A + AA tags plus 2.2 AA (target size), failing on a violation of **any**
+  impact, at 1280 and 768 px (desktop project) and 390, 375 and 320 px (phone project),
+  with no horizontal scroll, exactly one h1, no skipped heading level, the landmarks and
+  the page title. A keyboard-only test signs in, posts an idea and sends a join request,
+  checking a visible focus indicator at every Tab stop.
+  What it found: axe itself found nothing on the existing pages (the tokens were already
+  measured for contrast). The real problems were structural and behavioural: not-found,
+  error and "can no longer be edited" pages had no h1; the join request's success was
+  never announced (the revalidated page swaps the form for the status in the same
+  render), now the status takes focus and says "Request sent"; failed submits left focus
+  on the button, now the first invalid field gets focus; "Add a role" left focus behind the
+  new row; after a client navigation that removed the focused link, the next Tab started
+  past the end of the new page (focus now moves to `<main>`); small buttons were 36 px on
+  phones (now 44); demo fields marked with `*` were not programmatically required; two
+  success messages were inserted with their live region (unreliable), now the region is
+  always present; the reduced-motion rule made the skeleton pulse flicker; no
+  `global-error.tsx` for errors in the root layout.
 
 **Questions**
 1. *Why can the seed not wipe production?* Two independent guards: NODE_ENV and the
@@ -376,8 +414,15 @@ are the last line of defence.**
 - Anything against the real GitHub OAuth app or GraphQL API (sign-in, token storage, live
   numbers, private contributions, rate-limit shapes).
 - CI on GitHub Actions (never pushed).
-- The full-flow Playwright test and the join form on the idea page are not on this branch.
+- Real assistive technology: no VoiceOver, NVDA or TalkBack session was run. Focus moves
+  and live regions are checked in Chromium through Playwright (focus, roles, names), not by
+  listening to a screen reader. Windows high-contrast mode and 200% zoom were not checked
+  by hand (320 px width is the automated proxy for reflow).
+- The error boundaries (`error.tsx`, `global-error.tsx`) are reviewed but not exercised by
+  a test: the app has no hook to make a query fail on demand.
 - Performance with large data (no `EXPLAIN` on big tables, no load test).
 - Behaviour behind a reverse proxy or on a real host (`AUTH_TRUST_HOST`, HTTPS cookies).
-- `tests/integration/teams-start-lock.test.ts` is known to be flaky (reads
-  `pg_stat_activity` too early); a fix is on another branch.
+- `tests/integration/teams-start-lock.test.ts` used to be flaky (it read
+  `pg_stat_activity` too early). Fixed on `main` (`b1a1a39`: it now waits until it sees a
+  backend waiting on the `FOR UPDATE` lock); only a handful of runs have been observed
+  since, not a long soak.

@@ -125,7 +125,20 @@ show reliability scores). Dates are computed from the current time, so open idea
 always on an upcoming Saturday.
 
 It is idempotent: it deletes every `seed-` user (cascading to their ideas and teams) and
-recreates the same rows with the same ids. It refuses to run when `NODE_ENV=production` or
+recreates the same rows with the same ids.
+
+Usernames to try with the test sign-in (pick the matching gate option):
+
+| Username | Gate option | What you see |
+|---|---|---|
+| `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline |
+| `seed-dan` | Passes | Owner of a forming team with a goal, ready to start |
+| `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form) |
+| `seed-finn` | Passes | Shipped demo in the gallery, reliability score on `/u/seed-finn` |
+| `seed-ben` | Passes | "Your request: Pending" on seed-ana's idea; owner of an open idea with one role filled |
+| `seed-kai` | Passes | Member of seed-eve's team; the join form on seed-ben's open idea |
+| `seed-hugo` | Fails the gate | Failing gate table on `/settings/profile`, no join form |
+| `seed-jo` | Unchecked | Gate not checked yet | It refuses to run when `NODE_ENV=production` or
 when the connected database's name (`SELECT current_database()`) does not contain `dev`,
 `development`, `local` or `test` as a word. The summary it prints lists which usernames to
 try. Do not create real accounts whose username starts with `seed-`.
@@ -141,6 +154,8 @@ try. Do not create real accounts whose username starts with `seed-`.
 | `pnpm exec playwright install chromium` | One-time browser download (into `node_modules`, because of `PLAYWRIGHT_BROWSERS_PATH=0`). |
 | `pnpm test:e2e` | Playwright, projects `desktop` and `phone`. Starts its own `next dev` on a separate port and database with test sign-in and mock GitHub. |
 | `pnpm test:e2e tests/e2e/auth.spec.ts --project=desktop` | One spec, one project. |
+| `pnpm test:e2e tests/e2e/full-flow.spec.ts` | The whole product end to end on desktop and phone: sign in, post an idea, join requests (including a gate-failing user refused by the server), accept, set the goal, start, tasks and updates, submit the demo, see it in the gallery and on a profile, then confirm participation after the weekend and read the reliability score. |
+| `pnpm test:e2e tests/e2e/a11y-routes.spec.ts` | Accessibility of every route in its main states (signed out, owner, member, requester, non-member, gate-failing, new user, validation errors, not-found): axe with no violations of any impact, no horizontal scroll, one h1, heading order, landmarks and title, at 1280/768 px (desktop) and 390/375/320 px (phone); plus a keyboard-only test of sign-in, posting an idea and sending a join request. |
 | `bash scripts/race-loop.sh` | Runs the team-limit race test (`tests/integration/join-race.test.ts`) 20 times in a row and stops at the first failure. `RUNS=5 bash scripts/race-loop.sh` for fewer runs. |
 | `pnpm verify` | `lint` → `typecheck` → `test` → `build`. What must pass before a merge (Playwright is run separately). |
 | `pnpm build` / `pnpm start` | Production build / serve it. |
@@ -243,15 +258,16 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
   counts private repositories with `read:user` is unverified; most likely it does not.
 - **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
-- **Join form on the idea page**: on the commit this README was written on (from
-  `140821f`), the join service, race test and components are merged but the join section
-  is not yet mounted on `/ideas/[id]` (integration part B). Check `docs/PROGRESS.md`.
 - **No rate limiting** on server actions, apart from the 60-second cooldown on the gate
   re-check.
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
-- **Unknown team, demo or profile URLs return HTTP 200** with the not-found page and
+- **Unknown idea, team, demo or profile URLs return HTTP 200** with the not-found page and
   `noindex`, because those routes stream from a `loading.tsx` before the lookup.
+- **Accessibility is checked by machine and keyboard only**: axe (WCAG 2.0/2.1 A and AA,
+  plus 2.2 AA rules such as target size) on every route at 320–1280 px, and keyboard-only
+  Playwright tests. No real screen reader (VoiceOver, NVDA) session has been run
+  (`docs/notes/11d-a11y.md`).
 - **Not built** (by design): webhooks, teammate matching, live updates, chat, video,
   code editor, payments.
 - **No re-request** after a decline; one join request per user per idea, ever.

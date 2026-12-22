@@ -1,5 +1,12 @@
 # Feature 2 — Developer profile and public profile page
 
+> **Update 2026-12-23 (11d):** decision 3 below describes the first version. The `Referer`
+> heuristic was replaced in integration part A by an explicit hidden form field: both
+> sign-in forms post `hasCallbackUrl` ("1" or "0"), and `postSignInTarget` in
+> `src/app/signin/sign-in-target.ts` sends the user through `/onboarding?next=/` only when
+> the target is "/" and the field says the sign-in page had no `callbackUrl`. The
+> `Referer` header is no longer read. The text below is kept as history.
+
 What it does: a signed-in developer fills in a bio, 1–15 skills from a fixed list, an
 experience level, a time zone and their weekend availability. New users see this as
 `/onboarding`; later they edit it in `/settings/profile`. Anyone, signed in or not, can

@@ -1,5 +1,13 @@
 # Feature 7 — Team page (`/teams/[id]`)
 
+> **Update 2026-12-23 (11d):** the start flow below (step 4 and question 3) describes the
+> first version, which relied only on the conditional `UPDATE`. `startTeam` now checks
+> ownership outside the lock, then takes the Team row lock with the shared `lockTeam`
+> helper (`SELECT … FROM "Team" … FOR UPDATE` with a 5 s `lock_timeout`), re-reads status
+> and goal under it, and keeps the conditional `updateMany` as a backstop. A lock timeout
+> becomes `CONFLICT` "try again". See `docs/notes/06-join.md` and
+> `tests/integration/teams-start-lock.test.ts`.
+
 What it does: one public page per team. Everyone sees the idea, the goal ("By Sunday,
 a user can ___"), members, links, tasks and progress updates. The owner can edit the
 goal and links and start the team. Members can add, assign and finish tasks and post
