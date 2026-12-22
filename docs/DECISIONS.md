@@ -182,3 +182,17 @@ Known gap, left: `startTeam` is still allowed after the weekend has passed.
 `getTeamPage` returns `chatUrl: null` to anyone who is not a member of the team, so an
 invite link cannot be read by a visitor or a signed-out user. The repository link stays
 public. Rejected: hiding it in the component only (the value would still be sent).
+
+## D-020 Matching explains with sentences and fixed rules, and never ranks
+
+F-12 shows why a developer fits a role as sentences (stack, role skills, level, shared
+daytime) and a label from fixed thresholds in `src/config/matching.ts`, computed by a pure
+function. It is display only: browse order and pagination stay "soonest weekend first",
+and who may request or accept is unchanged. Fit is computed only for a signed-in viewer
+with a completed profile, never for their own idea or team, and requester fit only for
+the owner and only for pending requests. Shared daytime uses the idea's Saturday in both
+IANA zones (built-in `Intl`); an unknown zone counts as 0 hours. Fit is shown only while
+the idea takes requests (OPEN and FORMING), and incomplete profiles are sent to
+`/onboarding?next=…`, which is where the existing flow completes a profile.
+Rejected: a weighted numeric score, ranking or filtering the list by fit, and embedding or
+LLM matching (see docs/INTERVIEW_NOTES.md §12).

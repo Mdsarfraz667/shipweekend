@@ -394,6 +394,64 @@ are the last line of defence.**
 
 ---
 
+## 12. Explainable teammate matching (F-12)
+
+**Decisions**
+- **Sentences, not a score.** `src/lib/matching.ts` returns a label ("Strong fit", "Good
+  fit", "Partial fit") plus structured reasons, each with its sentence: stack technologies
+  known and missing, skills typical for the role name, experience level next to the
+  owner's, and hours of shared daytime with the owner. The UI shows every reason as a
+  `<ul>`; the label is a text badge, never colour alone.
+- **Fixed rules in one place.** Thresholds (09:00–22:00 daytime, 6 and 3 hours, half of
+  the stack) and the role keyword → skill group table live in `src/config/matching.ts`.
+  Strong = (half the stack or a role skill) and 6+ hours; Good = any matching skill and 3+
+  hours; otherwise Partial.
+- **Pure function, thin queries.** The matcher takes plain inputs (no database, no clock:
+  the idea's Saturday is the date). `src/server/queries/matching.ts` loads only public
+  profile fields and decides who gets what: nothing for signed-out visitors (no query at
+  all), a "complete your profile" line without `profileCompletedAt`, no fit for your own
+  idea or a team you are on, requester fit only for the idea's owner and only for pending
+  requests. Fit results carry no user ids, emails or gate numbers (asserted on
+  `JSON.stringify` in the integration test).
+- **Time zones with `Intl` only.** Each person's 09:00 and 22:00 on that Saturday are
+  turned into UTC instants via the zone's offset from `Intl.DateTimeFormat` (two passes so
+  a daylight-saving change settles), then the windows are intersected. Half-hour zones
+  give 8.5 hours; an invalid or missing zone is "unknown" and counts as 0, never throws.
+- **Normalisation both ways.** Stack tags are free text, skills are fixed ids with labels,
+  so both go through lowercase-letters-and-digits (`#` → "sharp", `+` → "plus") and are
+  looked up by id, label and a short alias list ("golang", "k8s", "postgresql").
+- **Nothing is ranked or filtered.** The browse order and pagination are unchanged; the
+  card shows only the best open role (ties: first in slot order).
+
+**Rejected**
+- *Weighted numeric score* (e.g. 0.5·skills + 0.3·time zone + 0.2·level = 73%): looks
+  precise, explains nothing, and every weight is an argument. A label from three
+  documented rules plus the reasons is honest about how rough it is.
+- *Ranking the browse list by fit:* breaks "soonest weekend first", makes pagination depend
+  on the viewer (no shared ordering, harder to cache and test) and hides ideas that a
+  person might still want. Filters already exist for narrowing.
+- *Embeddings or an LLM:* unexplainable, non-deterministic, slow and costly per page view,
+  and sends profile data to a third party. The inputs here are a fixed skill list and
+  short tags, so exact rules are enough.
+
+**Questions**
+1. *Why is the label not a score?* Because the reasons are the product; the label only
+   summarises fixed rules so the card can be scanned. Any number would imply precision we
+   do not have.
+2. *How do you know daylight saving is right?* The unit tests use 2026-03-14, when Los
+   Angeles is already on UTC−7 and Berlin is still on UTC+1 (5 hours instead of 4), plus
+   Kolkata (+5:30), zones with no overlap (Tokyo/Los Angeles) and an invalid zone.
+3. *Can matching leak private data?* The queries select only skills, level and time zone,
+   which are on the public profile already. The integration test serialises every result
+   and checks for emails, gate fields and user ids.
+4. *Does a Partial fit stop someone from requesting?* No. Matching is display only; the
+   join and accept rules in the services are untouched.
+5. *What happens to a role name the table does not know ("Hacker")?* It adds no role
+   reason; the stack, level and time-zone reasons still show.
+6. *What would you change with more time?* Let owners tag a role with skills explicitly
+   instead of guessing from its name, and include Sunday for people who are available on
+   Sunday only.
+
 ## What I would do next
 
 1. Do the real GitHub sign-in (B-001) and push to GitHub so CI runs once.
