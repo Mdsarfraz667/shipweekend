@@ -1,21 +1,12 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-import { Pool } from "pg";
+import type { Page } from "@playwright/test";
 import { nextSaturday, toIsoDate } from "../../src/lib/dates";
-import { e2eDatabaseUrl, requireTestDatabaseUrl } from "../setup/isolation";
+import { expect, test, type Pool } from "./db";
 import { signInAs, uniqueUsername } from "./helpers";
 
-// Same database as the dev server Playwright starts (playwright.config.ts). Plain `pg`
-// because the generated Prisma client is ESM-only and Playwright loads specs as CommonJS.
-const pool = new Pool({ connectionString: e2eDatabaseUrl(requireTestDatabaseUrl(), process.cwd()), max: 2 });
-
-test.afterAll(async () => {
-  await pool.end();
-});
-
-async function upsertUser(username: string): Promise<string> {
+async function upsertUser(pool: Pool, username: string): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
     `INSERT INTO "User" (id, username, name, "updatedAt") VALUES ($1, $2, $2, now())
      ON CONFLICT (username) DO UPDATE SET username = EXCLUDED.username RETURNING id`,
@@ -28,8 +19,11 @@ async function upsertUser(username: string): Promise<string> {
  * Idea + one role slot + FORMING team owned by `ownerUsername` (created if missing),
  * with the owner as member #1 — the same rows the app creates for a new idea.
  */
-async function createTeam(ownerUsername: string, options: { goal?: string; withMember?: boolean } = {}) {
-  const ownerId = await upsertUser(ownerUsername);
+async function createTeam(
+  pool: Pool,
+  ownerUsername: string, options: { goal?: string; withMember?: boolean } = {},
+) {
+  const ownerId = await upsertUser(pool, ownerUsername);
   const idea = { id: randomUUID(), title: `Team test ${ownerUsername}` };
   const slotId = randomUUID();
   const team = { id: randomUUID() };
@@ -50,7 +44,7 @@ async function createTeam(ownerUsername: string, options: { goal?: string; withM
     ownerId,
   ]);
   if (options.withMember) {
-    const memberId = await upsertUser(uniqueUsername("mate"));
+    const memberId = await upsertUser(pool, uniqueUsername("mate"));
     await pool.query(`INSERT INTO "TeamMember" (id, "teamId", "userId", "roleSlotId") VALUES ($1, $2, $3, $4)`, [
       randomUUID(),
       team.id,
@@ -76,11 +70,11 @@ async function expectNoHorizontalScroll(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-test("owner sets the goal, starts the team, adds and finishes a task, posts an update", async ({ page }) => {
+test("owner sets the goal, starts the team, adds and finishes a task, posts an update", async ({ page, db }) => {
   test.slow();
   const owner = uniqueUsername("own");
   await signInAs(page, owner);
-  const { team } = await createTeam(owner, { withMember: true });
+  const { team } = await createTeam(db, owner, { withMember: true });
   await page.goto(`/teams/${team.id}`);
 
   const start = page.getByRole("button", { name: "Start the team" });
@@ -121,13 +115,13 @@ test("owner sets the goal, starts the team, adds and finishes a task, posts an u
   await expectNoSeriousAxeViolations(page);
   await expectNoHorizontalScroll(page);
 
-  const { rows } = await pool.query(`SELECT status, "startedAt" FROM "Team" WHERE id = $1`, [team.id]);
+  const { rows } = await db.query(`SELECT status, "startedAt" FROM "Team" WHERE id = $1`, [team.id]);
   expect(rows[0].status).toBe("STARTED");
   expect(rows[0].startedAt).not.toBeNull();
 });
 
-test("a signed-out visitor sees a read-only page with no forms", async ({ page }) => {
-  const { team, idea } = await createTeam(uniqueUsername("own"), { goal: "see the team page", withMember: true });
+test("a signed-out visitor sees a read-only page with no forms", async ({ page, db }) => {
+  const { team, idea } = await createTeam(db, uniqueUsername("own"), { goal: "see the team page", withMember: true });
   await page.goto(`/teams/${team.id}`);
 
   await expect(page.getByRole("heading", { level: 1, name: idea.title })).toBeVisible();
@@ -141,9 +135,9 @@ test("a signed-out visitor sees a read-only page with no forms", async ({ page }
   await expectNoHorizontalScroll(page);
 });
 
-test("a signed-in non-member sees no forms", async ({ page }) => {
+test("a signed-in non-member sees no forms", async ({ page, db }) => {
   test.slow();
-  const { team } = await createTeam(uniqueUsername("own"), { goal: "see the team page" });
+  const { team } = await createTeam(db, uniqueUsername("own"), { goal: "see the team page" });
   await signInAs(page, uniqueUsername("visitor"));
   await page.goto(`/teams/${team.id}`);
 
@@ -159,12 +153,12 @@ test("an unknown team id shows not found", async ({ page }) => {
   await expect(page.locator('meta[name="robots"][content="noindex"]')).not.toHaveCount(0);
 });
 
-test("the owner view fits a 375px wide screen", async ({ page }) => {
+test("the owner view fits a 375px wide screen", async ({ page, db }) => {
   test.slow();
   const owner = uniqueUsername("own");
   await signInAs(page, owner);
-  const { team } = await createTeam(owner, { goal: "x".repeat(200), withMember: true });
-  await pool.query(`UPDATE "Team" SET "repoUrl" = $1 WHERE id = $2`, [
+  const { team } = await createTeam(db, owner, { goal: "x".repeat(200), withMember: true });
+  await db.query(`UPDATE "Team" SET "repoUrl" = $1 WHERE id = $2`, [
     `https://github.com/example/${"long-repository-name-".repeat(8)}`,
     team.id,
   ]);
