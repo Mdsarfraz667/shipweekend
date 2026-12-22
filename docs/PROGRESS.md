@@ -41,6 +41,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 9 | Gallery + shipped projects on profiles | **merged**, list mounted on public profiles (140821f) | feat/08-demos | d607b1d |
 | 10 | Participation + reliability score | **merged**, mounted on the team page and public profiles (140821f) | feat/10-participation | 9f1bd10 |
 | 12 | Explainable teammate matching (F-12) | **merged**, tagged `v1.1-matching` | feat/12-matching | 3d8b14e |
+| 13 | In-app notifications (F-13) | **merged**, tagged `v1.2-notifications` | feat/13-notifications | db67e63 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -324,6 +325,22 @@ are unmerged, and continue from there without redoing merged work.
   vitest 52 files / 634 tests, build 0, Playwright 177 passed / 4 skipped.
   Not checked by hand in a browser yet. Now building: F-13 notifications (the one schema
   change in progress) and F-14 dashboard, each on its own branch.
+
+- 2026-12-23 — F-13 in-app notifications merged (db67e63), tagged `v1.2-notifications`.
+  One migration (`20261222215835_notifications`: enum + `Notification` table, nothing
+  existing altered); applied to the dev database with `pnpm db:deploy`. Each of the five
+  events writes its rows inside the event's own transaction through one `notify(tx, …)`
+  function; close, start and accept share one `declinePendingRequests`. Mark-read is a
+  conditional update on the session user's id; another user's id answers NOT_FOUND.
+  Bell with unread count in the header, `/notifications` page (protected). No polling,
+  email or push. No existing assertion changed; the race test now also counts
+  notifications. Orchestrator read the migration, services, actions and proxy change
+  and ran the branch with main merged in: lint 0, type-check 0, vitest 54 files / 683
+  tests, build 0, race loop "all 20 runs passed in 97s", Playwright 185 passed /
+  4 skipped. Main after the merge has the same code as the checked branch (diff outside
+  docs: none); the next full run on main happens with the dashboard merge.
+  Load note: with two subagents and a verification run at once the load average reached
+  23 and a subagent's race loop took 739 s instead of about 90 s; nothing timed out.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 

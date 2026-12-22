@@ -108,6 +108,7 @@ a later feature).
 
 **Outcome.** Built as specified: `Notification` table (migration `20261222215835_notifications`), rows written by
 `notify(tx, rows)` inside each event's transaction, header bell and `/notifications` with mark-read (decision D-021).
+Merged as db67e63, tagged `v1.2-notifications`. One migration.
 
 ## F-14 Owner dashboard (tag `v1.3-dashboard`)
 
