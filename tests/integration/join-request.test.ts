@@ -8,6 +8,8 @@ import {
   createIdeaWithTeam,
   createJoinRequest,
   createUser,
+  fakeGithub,
+  fakeGithubStats,
   startTeam,
   testDeps,
 } from "../factories";
@@ -82,12 +84,71 @@ describe("requestToJoin", () => {
     expect(await requestCount()).toBe(0);
   });
 
-  it.each(["ERROR", "UNCHECKED"] as const)("rejects a requester whose gate is %s (GATE_ERROR) and writes nothing", async (gate) => {
+  it("does not call GitHub for a fresh FAILED requester", async () => {
     const { idea, roleSlots } = await setup();
-    const user = await createUser({ gate });
-    const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps());
-    expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
+    const failing = await createUser({ gate: "FAILED" });
+    const github = fakeGithub();
+    const result = await requestToJoin(failing.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
+    expect(result).toMatchObject({ ok: false, error: { code: "GATE_FAILED" } });
+    expect(github.calls).toEqual([]);
     expect(await requestCount()).toBe(0);
+  });
+
+  it.each(["ERROR", "UNCHECKED"] as const)(
+    "rejects a %s requester when the GitHub check errors (GATE_ERROR) and writes nothing",
+    async (gate) => {
+      const { idea, roleSlots } = await setup();
+      const user = await createUser({ gate });
+      const github = fakeGithub({ ok: false, reason: "GitHub returned HTTP 502." });
+      const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
+      expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
+      expect(github.calls).toEqual([user.id]);
+      expect(await requestCount()).toBe(0);
+      expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).gateStatus).toBe("ERROR");
+    },
+  );
+
+  it.each(["ERROR", "UNCHECKED"] as const)(
+    "rejects a %s requester when the GitHub client throws (GATE_ERROR) and writes nothing",
+    async (gate) => {
+      const { idea, roleSlots } = await setup();
+      const user = await createUser({ gate });
+      const calls: string[] = [];
+      const github = {
+        fetchStats: async (userId: string): Promise<never> => {
+          calls.push(userId);
+          throw new Error("boom");
+        },
+      };
+      const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
+      expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
+      expect(calls).toEqual([user.id]);
+      expect(await requestCount()).toBe(0);
+    },
+  );
+
+  it("rejects an UNCHECKED requester whose GitHub stats are below the thresholds (GATE_FAILED) and writes nothing", async () => {
+    const { idea, roleSlots } = await setup();
+    const user = await createUser({ gate: "UNCHECKED" });
+    const github = fakeGithub({ ok: true, stats: fakeGithubStats({ mergedPrs: 19, contributions: 199 }) });
+    const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
+    expect(result).toMatchObject({ ok: false, error: { code: "GATE_FAILED" } });
+    expect(github.calls).toEqual([user.id]);
+    expect(await requestCount()).toBe(0);
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).gateStatus).toBe("FAILED");
+  });
+
+  it("creates the request for an UNCHECKED requester whose GitHub check passes (gate checked once)", async () => {
+    const { idea, roleSlots } = await setup();
+    const user = await createUser({ gate: "UNCHECKED" });
+    const github = fakeGithub({ ok: true, stats: fakeGithubStats() });
+    const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
+    expect(result.ok).toBe(true);
+    expect(github.calls).toEqual([user.id]);
+    const rows = await db.joinRequest.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ userId: user.id, roleSlotId: roleSlots[0]!.id, status: "PENDING" });
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).gateStatus).toBe("PASSED");
   });
 
   it("rejects a duplicate request (CONFLICT), even for a different role", async () => {
