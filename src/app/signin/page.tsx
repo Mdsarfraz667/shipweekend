@@ -5,6 +5,7 @@ import { isTestLoginEnabled } from "@/config/env";
 import { safeCallbackUrl } from "@/lib/safe-redirect";
 import { signInWithGithub } from "@/server/auth/actions";
 import { getCurrentUser } from "@/server/auth/session";
+import { HAS_CALLBACK_FIELD, hasCallbackFieldValue } from "./sign-in-target";
 import { TestSignInForm } from "./test-sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -12,6 +13,8 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function SignInPage({ searchParams }: PageProps<"/signin">) {
   const { callbackUrl: raw } = await searchParams;
   const callbackUrl = safeCallbackUrl(Array.isArray(raw) ? raw[0] : raw);
+  // Tells the action whether this page had a destination at all (see sign-in-target.ts).
+  const hasCallbackUrl = hasCallbackFieldValue(raw);
 
   if (await getCurrentUser()) redirect(callbackUrl);
 
@@ -27,6 +30,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/signin">)
       <Card className="space-y-4">
         <form action={signInWithGithub}>
           <input type="hidden" name="callbackUrl" value={callbackUrl} />
+          <input type="hidden" name={HAS_CALLBACK_FIELD} value={hasCallbackUrl} />
           <SubmitButton className="w-full" pendingLabel="Redirecting to GitHub…">
             Continue with GitHub
           </SubmitButton>
@@ -34,7 +38,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/signin">)
       </Card>
       {isTestLoginEnabled() ? (
         <Card className="border-dashed">
-          <TestSignInForm callbackUrl={callbackUrl} />
+          <TestSignInForm callbackUrl={callbackUrl} hasCallbackUrl={hasCallbackUrl} />
         </Card>
       ) : null}
     </div>
