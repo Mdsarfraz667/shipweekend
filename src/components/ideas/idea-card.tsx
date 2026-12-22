@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { IDEA_EXCERPT_LENGTH, TEAM_MAX_MEMBERS } from "@/config/ideas";
+import { FitSummary } from "@/components/matching/fit-summary";
 import { formatWeekendDate } from "@/lib/format-date";
+import type { MatchResult } from "@/lib/matching";
 import type { IdeaCard as IdeaCardData } from "@/server/queries/ideas";
 import { StackTags } from "./stack-tags";
 
@@ -9,8 +11,11 @@ export function excerpt(text: string, max: number = IDEA_EXCERPT_LENGTH): string
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
 }
 
-/** One idea in the browse list. The title links to the detail page. */
-export function IdeaCard({ idea }: { idea: IdeaCardData }) {
+/**
+ * One idea in the browse list. The title links to the detail page. `fit` is the
+ * viewer's best-fitting open role (F-12), only for a signed-in viewer with a completed profile.
+ */
+export function IdeaCard({ idea, fit = null }: { idea: IdeaCardData; fit?: MatchResult | null }) {
   const titleId = `idea-${idea.id}-title`;
   return (
     <article aria-labelledby={titleId} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-surface p-5 shadow-card">
@@ -24,6 +29,7 @@ export function IdeaCard({ idea }: { idea: IdeaCardData }) {
       </h2>
       <p className="text-sm text-ink-muted">{excerpt(idea.problem)}</p>
       <StackTags stack={idea.stack} label={`Stack for ${idea.title}`} />
+      {fit ? <FitSummary fit={fit} testId="idea-fit" /> : null}
       <dl className="mt-auto grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="font-semibold">Open roles</dt>
         <dd>{idea.openRoles.length > 0 ? idea.openRoles.join(", ") : "None — team is full"}</dd>

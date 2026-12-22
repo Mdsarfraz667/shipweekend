@@ -14,6 +14,7 @@ import { JoinRequestForm } from "./join-request-form";
 import { JoinRequestStatus } from "./join-request-status";
 import { OwnerRequestList } from "./owner-request-list";
 import { GATE_PANEL_HREF } from "@/config/gate";
+import { getRequesterFits } from "@/server/queries/matching";
 
 export type JoinSectionProps = { ideaId: string };
 
@@ -34,11 +35,14 @@ export async function JoinSection({ ideaId }: JoinSectionProps) {
   if (!data) return null;
 
   if (viewer?.id === data.ownerId) {
-    const requests = await getJoinRequestsForOwner(ideaId, viewer.id);
+    const [requests, fits] = await Promise.all([
+      getJoinRequestsForOwner(ideaId, viewer.id),
+      getRequesterFits(ideaId, viewer.id),
+    ]);
     if (!requests) return null;
     return (
       <Card>
-        <OwnerRequestList ideaId={ideaId} pending={requests.pending} decided={requests.decided} />
+        <OwnerRequestList ideaId={ideaId} pending={requests.pending} decided={requests.decided} fits={fits ?? {}} />
       </Card>
     );
   }

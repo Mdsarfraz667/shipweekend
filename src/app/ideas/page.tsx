@@ -1,16 +1,20 @@
 import type { Metadata } from "next";
 import { IdeaCard } from "@/components/ideas/idea-card";
 import { IdeasFilterForm } from "@/components/ideas/ideas-filter-form";
+import { CompleteProfileForFit } from "@/components/matching/fit-summary";
 import { ButtonLink, EmptyState, Pagination } from "@/components/ui";
 import { hasActiveFilters, ideasHref, parseIdeaFilters } from "@/lib/ideas-filters";
+import { getCurrentUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import { listOpenIdeas } from "@/server/queries/ideas";
+import { getBrowseFits } from "@/server/queries/matching";
 
 export const metadata: Metadata = { title: "Browse ideas" };
 
 export default async function IdeasPage({ searchParams }: PageProps<"/ideas">) {
   const filters = parseIdeaFilters(await searchParams);
-  const result = await listOpenIdeas(filters, getDeps());
+  const [result, viewer] = await Promise.all([listOpenIdeas(filters, getDeps()), getCurrentUser()]);
+  const fits = await getBrowseFits(viewer?.id ?? null, result.items);
   const filtered = hasActiveFilters(filters);
   const noun = result.total === 1 ? "idea" : "ideas";
   const verb = result.total === 1 ? "matches" : "match";
@@ -33,6 +37,10 @@ export default async function IdeasPage({ searchParams }: PageProps<"/ideas">) {
         {result.totalPages > 1 ? ` · page ${result.page} of ${result.totalPages}` : null}
       </p>
 
+      {fits.status === "incomplete" && result.items.length > 0 ? (
+        <CompleteProfileForFit returnTo={ideasHref(filters, result.page)} />
+      ) : null}
+
       {result.items.length === 0 ? (
         filtered ? (
           <EmptyState
@@ -51,7 +59,7 @@ export default async function IdeasPage({ searchParams }: PageProps<"/ideas">) {
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {result.items.map((idea) => (
             <li key={idea.id}>
-              <IdeaCard idea={idea} />
+              <IdeaCard idea={idea} fit={fits.status === "ready" ? (fits.byIdea[idea.id] ?? null) : null} />
             </li>
           ))}
         </ul>
