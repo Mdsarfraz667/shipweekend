@@ -125,6 +125,24 @@ async function assertTeamInvariants(teamId: string, ideaId: string) {
   return { memberRows: rows!.n, slots };
 }
 
+/**
+ * F-13: notifications written in the same transaction as each decision. Exactly one
+ * ACCEPTED per member added (to that member), exactly one DECLINED per declined request
+ * (to its requester), nothing for the owner.
+ */
+async function assertNotifications(ideaId: string, ownerId: string, membersAdded: number) {
+  const accepted = await db.notification.findMany({ where: { ideaId, type: "JOIN_REQUEST_ACCEPTED" }, select: { userId: true } });
+  expect(accepted).toHaveLength(membersAdded);
+  const acceptedUsers = await db.joinRequest.findMany({ where: { ideaId, status: "ACCEPTED" }, select: { userId: true } });
+  expect(accepted.map((n) => n.userId).sort()).toEqual(acceptedUsers.map((r) => r.userId).sort());
+
+  const declined = await db.notification.findMany({ where: { ideaId, type: "JOIN_REQUEST_DECLINED" }, select: { userId: true } });
+  const declinedUsers = await db.joinRequest.findMany({ where: { ideaId, status: "DECLINED" }, select: { userId: true } });
+  expect(declined.map((n) => n.userId).sort()).toEqual(declinedUsers.map((r) => r.userId).sort());
+
+  expect(await db.notification.count({ where: { userId: ownerId } })).toBe(0);
+}
+
 /** Every call returned a Result; failures are typed CONFLICT / RULE_VIOLATION. */
 function assertAllTyped(settled: Fired["settled"]) {
   const rejected = settled.filter((s) => s.status === "rejected");
@@ -163,6 +181,7 @@ describe("acceptRequest under simultaneous accepts (real PostgreSQL)", () => {
         const { memberRows, slots } = await assertTeamInvariants(team.id, idea.id);
         expect(memberRows).toBe(1 + roleSlots.length);
         expect(slots.every((s) => s.accepted === 1)).toBe(true);
+        await assertNotifications(idea.id, owner.id, successes.length);
         // Team is full: nothing may stay pending.
         expect(await db.joinRequest.count({ where: { ideaId: idea.id, status: "PENDING" } })).toBe(0);
       }
@@ -199,6 +218,7 @@ describe("acceptRequest under simultaneous accepts (real PostgreSQL)", () => {
         expect(memberRows).toBe(JOIN_LIMITS.maxTeamSize);
         const accepted = await db.joinRequest.count({ where: { roleSlotId: free.id, status: "ACCEPTED" } });
         expect(accepted).toBe(1);
+        await assertNotifications(idea.id, owner.id, 1);
         expect(await db.joinRequest.count({ where: { ideaId: idea.id, status: "PENDING" } })).toBe(0);
       }
       expect(Math.min(...gatedWaiters)).toBeGreaterThanOrEqual(MIN_OBSERVED_LOCK_WAITERS);

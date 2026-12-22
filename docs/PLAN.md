@@ -43,6 +43,7 @@ Browser ──▶ Next.js route (RSC page)  ──▶ src/server/queries/*   ─
 | `ProgressUpdate` | id, teamId, authorId, body, createdAt | idx(teamId, createdAt) | Short posts; ordered feed (future live updates read the same table). |
 | `Demo` | id, teamId (unique), liveUrl, repoUrl, description, screenshotUrl, submittedById, createdAt, updatedAt | unique(teamId), idx(createdAt) | One demo per team; gallery newest first. |
 | `ParticipationConfirmation` | id, teamId, confirmerId, subjectId, tookPart bool, createdAt | **unique(teamId, confirmerId, subjectId)**, **CHECK (confirmerId <> subjectId)**, idx(subjectId) | Once per teammate per team; never self. |
+| `Notification` (F-13) | id, userId, `type` enum, ideaId?, teamId?, actorId?, createdAt, readAt? | idx(userId, readAt, createdAt); FKs cascade, actor SET NULL | In-app notifications, written in the event's transaction (D-021). |
 
 Later phases (not built, not blocked):
 - **Webhooks**: `Team.repoUrl` is stored; a future `RepoEvent(teamId, ...)` table hangs off `Team`.
@@ -65,6 +66,7 @@ Later phases (not built, not blocked):
 | `/teams/[id]` | everyone (read-only for non-members) | Goal, members, links, tasks, updates, demo form, confirmations |
 | `/demos` | everyone | Gallery, paginated |
 | `/demos/[id]` | everyone | Demo detail |
+| `/notifications` | signed-in | Own notifications, newest first; mark read (F-13) |
 
 ## 4. Server actions and permission checks
 
@@ -82,6 +84,7 @@ Later phases (not built, not blocked):
 | `addTask` / `toggleTask` / `assignTask` | team member; assignee must be a member |
 | `postUpdate` | team member |
 | `submitDemo` | team member; team STARTED or SHIPPED; before weekend closes; upsert on teamId |
+| `markNotificationRead` / `markAllNotificationsRead` | signed in; conditional update on `userId` from the session; another user's id → NOT_FOUND |
 | `confirmParticipation` | team member; subject is another member; weekend ended; team started; once per (team, confirmer, subject) (DB unique + CHECK) |
 
 ## 5. GitHub experience gate

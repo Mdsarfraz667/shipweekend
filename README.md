@@ -15,6 +15,12 @@ experience level next to the owner's, and how many daytime hours they share with
 on that Saturday, summed up as a Strong, Good or Partial fit. Owners see the same reasons
 for each pending join request. Nothing is ranked or hidden by it.
 
+A bell in the header shows how many notifications are unread, and `/notifications` lists
+them newest first: a request to join your idea, the answer to your request (also when the
+idea is closed or the team starts without you), your team starting, and a teammate
+submitting the demo. Each links to the idea or team page; you mark them read one by one or
+all at once. In-app only: no email, no polling.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
@@ -131,13 +137,14 @@ show reliability scores). Dates are computed from the current time, so open idea
 always on an upcoming Saturday.
 
 It is idempotent: it deletes every `seed-` user (cascading to their ideas and teams) and
-recreates the same rows with the same ids.
+recreates the same rows with the same ids. It also adds notifications that match the seeded
+requests, accepts, starts and demos (events from the last day are unread).
 
 Usernames to try with the test sign-in (pick the matching gate option):
 
 | Username | Gate option | What you see |
 |---|---|---|
-| `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline |
+| `seed-ana` | Passes | Owner of an open idea with 3 pending join requests to accept or decline; 3 unread notifications |
 | `seed-dan` | Passes | Owner of a forming team with a goal, ready to start |
 | `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form) |
 | `seed-finn` | Passes | Shipped demo in the gallery, reliability score on `/u/seed-finn` |
@@ -198,6 +205,9 @@ Where the rules live:
   write. `src/proxy.ts` and hidden forms are conveniences, not security boundaries.
 - **The GitHub gate**: `requireEligibleDeveloper` (`src/server/gate/require.ts`) is called
   by the `createIdea` and `requestToJoin` services.
+- **Notifications**: written by the services with their transaction client
+  (`src/server/services/notifications.ts`), read by `src/server/queries/notifications.ts`.
+  Table `Notification` (userId, type, ideaId?, teamId?, actorId?, createdAt, readAt?).
 - **Last line of defence**: the database. `unique(roleSlotId)`, `unique(teamId, userId)`,
   `unique(ideaId, userId)` on join requests, `unique(teamId, confirmerId, subjectId)`,
   `CHECK (memberCount BETWEEN 1 AND 4)`, `CHECK (confirmerId <> subjectId)`.
@@ -209,11 +219,11 @@ Where the rules live:
 ```
 prisma/
   schema.prisma          database schema (CHECK constraints are in the migration SQL)
-  migrations/            one migration: the whole schema (D-004)
+  migrations/            the v1-core schema (D-004) + notifications (D-021)
   seed.ts, seed/         development seed (guard, data, run)
 scripts/race-loop.sh     runs the race test 20 times
 src/
-  app/                   routes: /, /signin, /onboarding, /settings/profile, /u/[username],
+  app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /u/[username],
                          /ideas, /ideas/new, /ideas/[id], /ideas/[id]/edit, /teams/[id],
                          /demos, /demos/[id], /dev/gate-preview (test sign-in only), /api/auth
   auth.ts                Auth.js config (GitHub + test sign-in, JWT sessions)
@@ -252,7 +262,8 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | ORM | Prisma 7.10 with `@prisma/adapter-pg` | Prisma 6 (older major); Prisma 8 RC | Newest stable release. The adapter uses a normal `pg.Pool`, and SQLSTATE codes are available on errors for the conflict translation. Cost: the client is ESM-only and generated into `src/generated`, so Playwright uses plain `pg` for test data. (D-003) |
 | Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |
 | Browse filters | Filters and page number in the URL, plain GET form (`next/form`), offset pagination | Client state + fetch; cursor pagination | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway. |
-| Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) |
+| Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) Notifications (F-13) later added the second migration (D-021). |
+| Notifications | `Notification` row inserted by `notify(tx, rows)` inside the event's transaction; sentence built at read time; count read on page load | After-commit writes or an outbox + worker; storing rendered text; polling/websockets; email | A notification exists exactly when its event committed, with no worker or retry. Text never goes stale and copies no user text. Cost: the bell only updates on navigation. (D-021) |
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
 
 All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
