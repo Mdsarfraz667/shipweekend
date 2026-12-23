@@ -37,6 +37,8 @@ describe("connection limits", () => {
     const order = [lock_timeout, statement_timeout, query_timeout, JOIN_TX.timeoutMs, idle_in_transaction_session_timeout];
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(new Set(order).size).toBe(order.length);
+    // The second waiter on one row waits twice: for its turn, then for the holder.
+    expect(statement_timeout).toBeGreaterThan(2 * lock_timeout);
     expect(connectionTimeoutMillis).toBeGreaterThan(JOIN_TX.maxWaitMs);
   });
 

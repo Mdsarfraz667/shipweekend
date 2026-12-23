@@ -24,6 +24,8 @@ const PG = {
   serializationFailure: "40001",
   deadlockDetected: "40P01",
   lockNotAvailable: "55P03",
+  /** statement_timeout ran out (src/config/database.ts); the statement was rolled back. */
+  queryCanceled: "57014",
 } as const;
 
 /** Prisma error codes that carry the same meaning when no SQLSTATE is attached. */
@@ -98,6 +100,7 @@ function translateKnownError(error: Prisma.PrismaClientKnownRequestError): Resul
   }
   if (
     state === PG.lockNotAvailable ||
+    state === PG.queryCanceled ||
     state === PG.deadlockDetected ||
     state === PG.serializationFailure ||
     error.code === PRISMA.writeConflict ||

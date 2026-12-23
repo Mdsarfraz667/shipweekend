@@ -63,6 +63,16 @@ describe("translateJoinDbError (real PostgreSQL errors)", () => {
     expect(translateJoinDbError(error)).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
   });
 
+  it("a statement that ran out of time (57014) → CONFLICT 'try again'", async () => {
+    const error = await caught(() =>
+      db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = 100`;
+        await tx.$queryRaw`SELECT 1 FROM pg_sleep(5)`;
+      }),
+    );
+    expect(translateJoinDbError(error)).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+  });
+
   it("returns null for unexpected errors so they are re-thrown, not hidden", async () => {
     const error = await caught(() => db.$queryRaw`SELECT 1/0`);
     expect(translateJoinDbError(error)).toBeNull();

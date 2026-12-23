@@ -525,7 +525,7 @@ or 503 within 2 seconds (`src/config/health.ts`). It is public, so the body hold
 status, ok/fail per check and a timestamp; the reason goes to the log. Never cached. All
 probes share one running query and none starts another before it has ended, so `/health`
 holds at most one pooled connection. The connection limits below end a hung query, so after
-a hang the endpoint can need up to 24 seconds (12 for a connection, 12 for the query) to say
+a hang the endpoint can need up to 26 seconds (12 for a connection, 14 for the query) to say
 "ok" again. The log gets a line when the state changes, and one a minute while it fails.
 
 `GET /health/live` never touches the database. A host that *restarts* instances on a failed
@@ -538,8 +538,8 @@ default: for a free connection, a lock, or a network that is gone.
 | Limit | Value | Why |
 |---|---|---|
 | `lock_timeout` | 5 s | The value `lockTeam` sets per transaction (D-028); SQLSTATE 55P03 |
-| `statement_timeout` | 10 s | Above the lock wait, so that error comes first; far above any page query |
-| `query_timeout` (client) | 12 s | Only when the server or network is silent; pg drops the connection |
+| `statement_timeout` | 12 s | Above two lock waits: a queued `FOR UPDATE` waits for its turn, then for the holder, up to 5 s each. SQLSTATE 57014, also answered with "try again" by `translateOrThrow` |
+| `query_timeout` (client) | 14 s | Only when the server or network is silent; pg drops the connection |
 | `idle_in_transaction_session_timeout` | 20 s | Above Prisma's own 15 s limit; frees locks of a dead process |
 | `connectionTimeoutMillis` | 12 s | Above Prisma's 10 s `maxWait`, so transactions still get P2028 |
 
