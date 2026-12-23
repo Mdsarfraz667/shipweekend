@@ -127,7 +127,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Key from which the webhook secret of each team is derived (repo activity, D-034). Give it to nobody; it does not work as a webhook secret itself. Must be random; at least 16 characters; unset or shorter → the webhook route answers 503 and the owner sees "Webhook secret is not configured on this server". Changing it changes the secret of every team. Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
-| `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
+| `AUTH_TRUST_HOST` | Lets Auth.js take the app's address from the request when `AUTH_URL` is not set. No effect while `AUTH_URL` is set; any text counts as on, even `false`. Leave it unset in production (Playwright sets it for its own server). | No | `true` |
 | `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
 | `LOG_LEVEL` | Least severe server log lines to write: `debug`, `info`, `warn`, `error`. | No (default `info`) | `warn` |
 | `BACKUP_DATABASE_URL`, `RESTORE_DATABASE_URL` | Source and target of `scripts/backup.sh` and `scripts/restore.sh`. Set in the shell for one command, not in `.env`. | Only for those scripts | — |
@@ -195,7 +195,9 @@ Usernames to try with the test sign-in (pick the matching gate option):
 | `seed-ben` | Passes | "Your request: Pending" on seed-ana's idea; owner of an open idea with one role filled |
 | `seed-kai` | Passes | Owner of a missed idea with the "Move to the next weekend" button; member of seed-eve's team; the join form on seed-ben's open idea |
 | `seed-hugo` | Fails the gate | Failing gate table on `/settings/profile`, no join form |
-| `seed-jo` | Unchecked | Gate not checked yet | It refuses to run when `NODE_ENV=production` or
+| `seed-jo` | Unchecked | Gate not checked yet |
+
+It refuses to run when `NODE_ENV=production` or
 when the connected database's name (`SELECT current_database()`) does not contain `dev`,
 `development`, `local` or `test` as a word. The summary it prints lists which usernames to
 try. Do not create real accounts whose username starts with `seed-`.
