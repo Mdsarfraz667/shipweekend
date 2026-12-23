@@ -375,3 +375,16 @@ model RepoEvent {
   @@unique([deliveryId, teamId])
   @@index([teamId, occurredAt])
 }
+
+/// Request counters for rate limiting (docs/DECISIONS.md D-030). One row per rule and
+/// client: "post-idea:<user id>", "webhook:<ip>". Written only by
+/// src/server/rate-limit/limiter.ts. Rows are useless after expiresAt and get deleted.
+model RateLimit {
+  key       String   @id
+  /// Calls allowed in the current window. Refused calls are not counted.
+  count     Int
+  /// End of the current window (UTC, like every other column here).
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

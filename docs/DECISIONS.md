@@ -447,3 +447,54 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-030 Rate limits: counters in PostgreSQL, a fixed window per key, the address from the proxy
+
+Sign-in, posting ideas, join requests, the gate re-check and the webhook are limited. The
+audit of every entry point is in `docs/notes/22-rate-limiting.md`.
+
+- **Store: one PostgreSQL table** (`RateLimit`: key, count, expiresAt; migration
+  `20261224010000_rate_limit`). It is the only shared store the app has, so the limits hold
+  across several instances and on serverless hosts. The decision is one
+  `INSERT … ON CONFLICT DO UPDATE … WHERE … RETURNING` statement; PostgreSQL's row lock
+  makes it atomic. A refused call writes nothing.
+- **Window: fixed, starting at the key's first call.** One row per key and one simple rule
+  to explain. Its weakness: a client that waits for the edge can make up to twice the limit
+  in a short time. The limits are set to stop loops, not to share capacity exactly, so that
+  is acceptable. A sliding window needs one row per call, or two counters and an estimate.
+- **Clean-up:** when a call starts a new window (the only time a row can be added), up to 20
+  ended windows are deleted through the `expiresAt` index with `SKIP LOCKED`. No scheduler.
+- **Numbers** (`src/config/rate-limits.ts`): sign-in start 60 and callback 60 per 10
+  minutes per address, because an event's Wi-Fi can put many people behind one address;
+  ideas 10, join requests 20 and gate re-checks 10 per hour per user; webhook 300 per minute
+  per address.
+- **Where.** Per-user limits are in the services: after the session check, so signed-out
+  traffic cannot use up a user's budget; after validation, so typing mistakes cost nothing;
+  and before the gate, which may call GitHub. The re-check keeps its cooldown. The cooldown
+  reads and then writes, so parallel clicks can pass it; the new limit is atomic.
+- **Sign-in has two doors.** The forms call Auth.js inside the server action, and
+  `/api/auth/*` calls it over HTTP. Both use the same rules, so going around the form does
+  not help. The test sign-in has its own rule (3000 per 10 minutes). It is used only while
+  `isTestLoginEnabled()` is true, which is never in production. There is no switch that
+  turns rate limiting off.
+- **Webhook: per address, before the body is read.** There is no limit shared by all
+  senders, because anyone could use it up and lock GitHub out. GitHub does not send a failed
+  delivery again by itself, so the number is high.
+- **Client address:** the last `TRUSTED_PROXY_HOPS` entries of `X-Forwarded-For` (default 1)
+  were written by our own proxies, and the first of those is the client. Anything before
+  them was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes
+  the app can only be reached through that proxy.** Next.js fills the header from the socket
+  only when it is missing, so a client that connects directly can write any address.
+- **When the limiter fails** (database error; always logged): sign-in and the webhook stay
+  open. OAuth and the signature still protect them, and closing them would lock everybody
+  out or lose deliveries. Ideas, join requests and re-checks are refused with a general
+  message: they need the same database, and they write rows or call GitHub.
+
+Rejected: counters in process memory (each instance counts alone and forgets on restart);
+Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does not run
+for `/api`, does not know the user, and would add a query to every page); an environment flag
+to switch limits off for tests (it could be switched on in production).
+
+Known limits: every counted call costs one small database write, and calls with the same key
+wait for each other's row lock. A large flood must be stopped at the host or CDN. Addresses
+are stored as plain text until a later call deletes the ended row.

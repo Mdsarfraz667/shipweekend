@@ -1,5 +1,7 @@
-import { githubWebhookSecret } from "@/config/env";
+import { githubWebhookSecret, trustedProxyHops } from "@/config/env";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { WEBHOOK_LIMITS } from "@/config/webhooks";
+import { clientIp } from "@/lib/client-ip";
 import {
   isValidDeliveryId,
   parseGithubDelivery,
@@ -7,13 +9,14 @@ import {
   verifyGithubSignature,
 } from "@/lib/github-webhook";
 import { readBodyCapped } from "@/lib/read-body";
+import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
 import { recordRepoEvent } from "@/server/services/repo-events";
 
 /*
  * POST /api/webhooks/github (F-16, docs/DECISIONS.md D-024).
  * No session, cookies or CSRF token: the HMAC signature is the authentication. The
  * proxy matcher skips /api, so nothing redirects. This route never calls GitHub.
- * Order of checks: secret → size → signature (raw bytes) → event → JSON + Zod → team → insert.
+ * Order of checks: secret → rate limit per address (D-030) → size → signature (raw bytes) → event → JSON + Zod → team → insert.
  */
 
 export const runtime = "nodejs";
@@ -21,8 +24,8 @@ export const dynamic = "force-dynamic";
 
 const LOG = "[webhook:github]";
 
-function reply(status: number, body: Record<string, string>): Response {
-  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+function reply(status: number, body: Record<string, string>, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
 const noContent = (): Response => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
@@ -33,6 +36,9 @@ export async function POST(request: Request): Promise<Response> {
     console.warn(LOG, "delivery refused: GITHUB_WEBHOOK_SECRET is not configured");
     return reply(503, { error: "Webhook is not configured." });
   }
+
+  const limited = await enforceRateLimit(RATE_LIMITS.webhook, clientIp(request.headers, trustedProxyHops()), new Date());
+  if (!limited.ok) return reply(429, { error: "Too many requests." }, retryAfterHeader(limited));
 
   const body = await readBodyCapped(request, WEBHOOK_LIMITS.maxBodyBytes);
   if (!body.ok) return reply(413, { error: "Payload too large." });

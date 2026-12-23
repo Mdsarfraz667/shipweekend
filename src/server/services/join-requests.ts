@@ -6,6 +6,8 @@ import { isWeekendOver } from "@/lib/dates";
 import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { RATE_LIMITS } from "@/config/rate-limits";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinedRows, notify } from "@/server/services/notifications";
@@ -68,6 +70,9 @@ export async function requestToJoin(
   const parsed = requestToJoinSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
   const { ideaId, roleSlotId, message } = parsed.data;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.joinRequest, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   const gate = await requireEligibleDeveloper(actorId, deps);
   if (!gate.ok) return gate;

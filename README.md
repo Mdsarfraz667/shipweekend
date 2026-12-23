@@ -119,6 +119,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
+| `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
 | `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
@@ -307,8 +308,9 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
   counts private repositories with `read:user` is unverified; most likely it does not.
 - **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
-- **No rate limiting** on server actions, apart from the 60-second cooldown on the gate
-  re-check.
+- **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
+  gate re-check and the webhook. Team updates, tasks, profile saves, search and public
+  pages have none (see "Rate limits" below).
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
 - **Unknown idea, team, demo or profile URLs return HTTP 200** with the not-found page and
@@ -364,3 +366,26 @@ Security notes:
   and PR title ≤ 200, links only if `https://github.com/…`), rendered as React text.
 - **No session, cookies or CSRF token** on this route (the signature is the
   authentication); `src/proxy.ts` does not run for `/api`. The route never calls GitHub.
+
+## Rate limits
+
+| What | Limit | Counted per |
+|---|---|---|
+| Start a GitHub sign-in | 60 in 10 minutes | client address |
+| Return from GitHub (OAuth callback) | 60 in 10 minutes | client address |
+| Post an idea | 10 an hour | user |
+| Request to join | 20 an hour | user |
+| Re-check the GitHub gate | 10 an hour, and 60 seconds apart | user |
+| GitHub webhook deliveries | 300 a minute | client address |
+
+Forms show a message that says when to try again; routes answer 429 with `Retry-After`.
+Numbers: `src/config/rate-limits.ts`. Every limited entry point calls `enforceRateLimit`
+(`src/server/rate-limit/guard.ts`). Counters live in the `RateLimit` table, so the limits
+hold across several server instances.
+
+**Before going live:** put the app behind a proxy that sets or appends `X-Forwarded-For`,
+make sure it cannot be reached around that proxy, and set `TRUSTED_PROXY_HOPS`. Otherwise
+the per-address limits can be avoided, or one visitor can use up everybody's.
+
+Reasons and rejected options: `docs/DECISIONS.md` D-030. What is not limited:
+`docs/notes/22-rate-limiting.md`.

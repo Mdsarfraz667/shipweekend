@@ -36,7 +36,7 @@ database. The only limit of any kind was the 60-second cooldown on the gate re-c
 | `addTaskAction` | Auth, membership | Unlimited rows on their own team | Later |
 | `postUpdateAction` | Auth, membership | Unlimited rows on their own public team page | Later, first in line |
 | `submitDemoAction` | Auth, membership, deadline, one demo per team | Rewrite one row in a loop | Later |
-| `confirmParticipationAction` | Auth, membership, unique `(team, confirmer, subject)` | Rewrite one row in a loop | None needed |
+| `confirmParticipationAction` | Auth, membership, unique `(team, confirmer, subject)`; one answer each | Refused calls only | None needed |
 | `markNotificationReadAction`, `markAllNotificationsReadAction` | Auth, own rows only | Rewrite their own rows | None needed |
 
 ### Route handlers and public pages
@@ -49,3 +49,56 @@ database. The only limit of any kind was the 60-second cooldown on the gate re-c
 | `/demos`, `/`, `/ideas/[id]`, `/teams/[id]`, `/u/[username]` | Page size | Several indexed queries per request | Limit at the host/CDN |
 | `/_next/image` | Only `avatars.githubusercontent.com` | Make the server resize many different avatars | Limit at the host/CDN |
 | `/dev/gate-preview` | Off when `NODE_ENV=production`, auth | Nothing | None needed |
+
+## After
+
+"429" means HTTP 429 with `Retry-After`. "Message" means a typed `RATE_LIMITED` result shown
+in the form, for example "Please try again in 12 minutes." Rows marked "unchanged" have the
+same protection as in the table above.
+
+### Sign-in and sessions
+
+| Entry point | Limit | Key | Response when limited |
+|---|---|---|---|
+| `signInWithGithub` action | 60 per 10 min | address (`sign-in-start`) | Message (`role="alert"`) |
+| `POST /api/auth/signin/*` | the same budget | address (`sign-in-start`) | 429, plain text |
+| `/api/auth/callback/github` | 60 per 10 min | address (`sign-in-callback`) | 429, plain text |
+| `testSignIn` action, `POST /api/auth/callback/test-login` | 3000 per 10 min, development only | address (`test-sign-in`) | Message; 429 |
+| Sign-out | unchanged | — | — |
+| `/session`, `/csrf`, `/providers`, `/error`, `GET /signin` | unchanged | — | — |
+
+### Signed-in server actions
+
+| Entry point | Limit | Key | Response when limited |
+|---|---|---|---|
+| `createIdeaAction` | 10 per hour, valid forms only | user (`post-idea`) | Message (`role="alert"`) |
+| `requestToJoinAction` | 20 per hour, valid forms only | user (`join-request`) | Message (`role="alert"`) |
+| `recheckGate` | 10 per hour, plus the 60 s cooldown | user (`gate-recheck`) | Message (`role="status"`, as for the cooldown) |
+| `updateIdeaAction`, `closeIdeaAction`, `rescheduleIdeaAction` | unchanged | — | — |
+| `acceptRequestAction`, `declineRequestAction` | unchanged | — | — |
+| `saveProfile` | unchanged | — | — |
+| `updateTeamSettingsAction`, `startTeamAction`, `toggleTaskAction`, `assignTaskAction` | unchanged | — | — |
+| `addTaskAction`, `postUpdateAction` | unchanged | — | — |
+| `submitDemoAction`, `confirmParticipationAction` | unchanged | — | — |
+| `markNotificationReadAction`, `markAllNotificationsReadAction` | unchanged | — | — |
+
+### Route handlers and public pages
+
+| Entry point | Limit | Key | Response when limited |
+|---|---|---|---|
+| `POST /api/webhooks/github` | 300 per min, before the body is read | address (`webhook`) | 429, JSON |
+| `GET /api/teams/[id]/live` | unchanged here | — | — |
+| `/ideas?q=…`, `/demos`, `/` and the detail pages | unchanged | — | — |
+| `/_next/image`, `/dev/gate-preview` | unchanged | — | — |
+
+## Still not limited, and why
+
+- **Team updates and tasks.** A member can add rows without end, but only on their own team.
+  Updates are public, so `postUpdateAction` should be next.
+- **Profile saves, idea edits, team settings, demo saves.** They rewrite rows the user
+  already owns, so the table does not grow.
+- **Search and public pages.** A counter would add a database write to every page view, and
+  the cost there is already the database. Limit these at the host or CDN.
+- **Open live streams.** They need a cap on how many are open, not a rate. That is separate
+  work.
+- **A flood from many addresses.** Limits per address cannot stop it. That is the host's job.

@@ -1,10 +1,12 @@
 import "server-only";
 import { z } from "zod";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import type { Prisma } from "@/generated/prisma/client";
 import { ideaInputSchema, type ParsedIdeaInput, type RoleInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { requireEligibleDeveloper } from "@/server/gate/require";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
 
@@ -25,13 +27,17 @@ function parseInput(input: unknown, deps: Deps): Result<ParsedIdeaInput> {
 }
 
 /**
- * Posts an idea (docs/PLAN.md §4). Validates, enforces the GitHub gate, then in one
+ * Posts an idea (docs/PLAN.md §4). Validates, applies the rate
+ * limit (D-030) and the GitHub gate, then in one
  * transaction creates Idea (OPEN) + RoleSlots + Team (FORMING, memberCount 1) + the
  * owner's TeamMember (isOwner, no slot).
  */
 export async function createIdea(actorId: string, input: unknown, deps: Deps): Promise<Result<{ id: string }>> {
   const parsed = parseInput(input, deps);
   if (!parsed.ok) return parsed;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.postIdea, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   const gate = await requireEligibleDeveloper(actorId, deps);
   if (!gate.ok) return gate;
