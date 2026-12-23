@@ -728,3 +728,82 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    concurrency, FORMING rule, nothing else written, escaped rendering, no secret in logs);
    Playwright posts a signed mocked delivery to the dev server and checks the page on
    desktop and phone with axe and at 320 px. No real GitHub delivery has been received.
+
+## 17. Live team updates on the team page (F-17)
+
+**What it is**
+- When a teammate adds or ticks a task, posts an update, joins, starts the team, submits
+  the demo, or repo activity arrives, everyone with the team page open sees it within a
+  few seconds, without reloading. A small line says "Live" or "Reconnecting…", and
+  "Updated just now" after new content arrives. It is not chat: nothing can be sent
+  through it.
+
+**How it works**
+- **Server-Sent Events (SSE).** SSE is one long HTTP response in which the server writes
+  short text events. The browser reads it with `EventSource`, which also reconnects by
+  itself. `GET /api/teams/[id]/live` is a route handler on the Node.js runtime.
+- **Only a version goes through.** Every 3 seconds the stream runs one small query: counts
+  and newest times of tasks, updates, members and repo events, a fingerprint of task
+  ticks and assignees, the team's status, goal, repository link, `updatedAt` and the
+  demo's `updatedAt`. A pure function hashes that into a 32-character code. If the code
+  changed, the server sends it. The browser then calls `router.refresh()`: the server
+  renders the page again with its normal queries and rules.
+- **Why that is safe.** No team text and no chat link ever go through the stream, so the
+  stream needs no rules of its own. A signed-out visitor gets the refresh too, but the
+  refreshed page still leaves the chat link out for them (Playwright checks this).
+- **Clean up.** A comment line every 25 seconds keeps idle connections open. The stream
+  ends itself after 5 minutes. When the browser leaves (the request's abort signal) or
+  the stream is cancelled, all timers and listeners are released. A failed query ends the
+  stream and is logged with the error name only; the browser reconnects.
+- **Client.** The first version is ignored (that is the page already shown). The stream
+  is closed while the tab is hidden and opened again when the tab is visible. Once the
+  weekend is over the page does not open a stream at all. Without JavaScript nothing
+  changes. `router.refresh()` keeps client state, so focus and half-typed form text stay.
+
+**Alternatives rejected**
+- *A websocket.* Data goes one way only; a websocket needs its own server and its own
+  reconnect logic. SSE is plain HTTP.
+- *Sending the changed rows.* Then the stream would need the page's permission rules
+  again (chat link, visitors) and its own rendering, which could drift from the page.
+- *PostgreSQL `LISTEN/NOTIFY` now.* It needs a trigger or a `NOTIFY` in every write path
+  and one extra long-lived connection per server process. For a weekend app with a few
+  viewers per team, one indexed query every 3 seconds is simpler and easy to test.
+- *Plain polling from the browser (`fetch` every few seconds).* Works, but every poll is a
+  new request with headers and a session lookup; one open stream is cheaper and the
+  server decides when there is news.
+
+**What could go wrong**
+- Many open pages: each one is a connection, a timer and a query every 3 seconds (100
+  open pages ≈ 33 queries per second).
+- Hosts that cut long responses (some serverless platforms) end streams early; the
+  browser reconnects, so it still works, with more connections.
+- A proxy that buffers responses would delay events; the headers ask it not to
+  (`no-transform`, `X-Accel-Buffering: no`), but that is not checked against a real proxy.
+- A profile change (a member's name or picture) does not change the version, so it shows
+  only on the next refresh.
+
+**What I would do at scale**
+- One shared poller per server process: one query per *team* with open pages, fanned out
+  to all its streams, instead of one per page.
+- Then `LISTEN/NOTIFY` from the write paths (or a broker such as Redis pub/sub when there
+  are several server processes), so nothing polls at all.
+- A cap on open streams per client, and metrics for open streams and query time.
+
+**Likely interview questions**
+1. *Why not send the data itself?* Then the stream must know who may see what. Sending
+   only a version keeps one source of truth: the page and its queries.
+2. *How do you avoid leaking timers?* Every exit path calls one `release()` that clears
+   all timers and removes the abort listener. Integration tests abort the request and
+   cancel the body, then check that the version loader is not called again.
+3. *What if the database is down?* The check throws, the error name is logged, the stream
+   ends, and `EventSource` reconnects after the `retry:` delay. If the reconnect gets an
+   error answer, the client tries again after 30 seconds.
+4. *Why is the version hashed?* It is short and opaque. It says only "something changed",
+   never what. The chat link is not even part of the hash input.
+5. *How is it tested?* Unit: the version for each kind of change, the SSE lines, the client
+   logic with a fake `EventSource`. Integration on PostgreSQL: the version after each kind
+   of write; the route with millisecond intervals (content type, first version, new
+   version after a write, silence when nothing changed, time limit, abort and cancel,
+   failing query, 404, no team text). Playwright on desktop and phone: two signed-in
+   members in two browsers, a signed-out visitor, typed text and focus surviving, axe,
+   320 px.

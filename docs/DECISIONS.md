@@ -341,3 +341,79 @@ polling the GitHub API (needs a user token per team, rate limits, and delay); tr
 Known gaps: no real GitHub delivery has been received (needs a public URL); no rate limit
 on the route (bad signatures cost one HMAC each); no clean-up of old rows; a link changed
 after events arrived keeps the old events.
+
+## D-025 Live team page: an SSE stream of a version, `router.refresh()`, database polling
+
+F-17 keeps an open team page up to date. `GET /api/teams/[id]/live`
+(`src/app/api/teams/[id]/live/route.ts`, Node.js runtime, dynamic) answers with a
+Server-Sent Events stream (SSE: one long HTTP response in which the server writes short
+text events; the browser reads it with `EventSource`). No schema change, no new
+dependency, no websocket, no external service.
+
+- **Only a version goes through the stream.** The version is a 32-character hex string:
+  the first part of a SHA-256 hash over a team "snapshot" (`teamLiveVersion` in
+  `src/lib/live-version.ts`, a pure function). The browser does not read anything else
+  from it. When the version changes, the client component
+  (`src/components/teams/live-updates.tsx`) calls `router.refresh()`. The server then
+  renders the page again with the normal queries, so every rule (for example "the chat
+  link is for members only") works exactly as on a normal page load. Because no content
+  is sent, the stream needs no permission rules beyond "the team exists"; the team page
+  is public, so the stream is too. Nothing can be written through it.
+- **The snapshot** (`getTeamLiveSnapshot` in `src/server/queries/live.ts`) is one SQL
+  query: the team's status, goal, repository link, `updatedAt`, start and ship times and
+  member count; count and newest time of members, progress updates and repo events;
+  count, done count and newest time of tasks plus an md5 "fingerprint" over
+  `id:done:assignee` of the team's tasks (tasks have no `updatedAt`, so this is how a tick
+  or a reassignment is seen); and the demo's `updatedAt`. Each child table is read through
+  its `teamId` index. The chat link is **not** read: a change to it moves
+  `Team.updatedAt`, so its text never enters the hash input. (The spec says "links"; this
+  is the one small difference.)
+- **The stream** (`src/server/live/team-stream.ts`): first a `retry:` line and the
+  current version, then a check every 3 seconds. The next check is planned only after the
+  previous one has finished, so slow queries never pile up. A new `event: version` is sent
+  only when the version changed. A comment line every 25 seconds keeps proxies from
+  closing an idle connection. The stream ends itself after 5 minutes (the browser's
+  `EventSource` reconnects on its own), when the team is gone, or when a check fails.
+  On any end, on the request's abort signal (the browser left) and on cancel, all three
+  timers and the abort listener are released. A failed check is logged as
+  `[live:team] … <team id> <error name> <code>`: never the error message, never team
+  content. Headers: `text/event-stream`, `Cache-Control: no-store, no-transform` (the
+  `no-transform` also stops response compression, which would hold events back),
+  `X-Accel-Buffering: no`.
+- **Input.** The id is checked with Zod (1–64 characters, letters, digits, `_` and `-`).
+  A malformed id and an unknown team both get a 404 JSON answer and no stream.
+- **Limits** are named constants in `src/config/live.ts` (`LIVE_STREAM_LIMITS`). The
+  handler is built by `createTeamLiveHandler({ limits, loadVersion })`, so tests inject
+  intervals of milliseconds and a counting or failing version loader.
+- **Client.** The connection logic is a plain module (`src/lib/team-live-client.ts`,
+  unit-tested with a fake `EventSource`). It ignores the first version (that is the page
+  it already has), refreshes on a different one, ignores anything that is not 32 hex
+  characters, closes the stream while the tab is hidden and opens it again when the tab is
+  visible (a change made meanwhile then refreshes once). If the browser gives up on a
+  stream (an error answer, which `EventSource` does not retry), it opens a new one after
+  30 seconds. The page does not render the component once the weekend is over, so no
+  stream is opened then. The component renders nothing until JavaScript runs, so the page
+  without JavaScript is unchanged. Words, not only colour: "Live", "Reconnecting…",
+  "Connecting…", "Paused while this tab is hidden"; a polite `role="status"` line says
+  "Updated just now" for 30 seconds after a refresh. No animation. `router.refresh()`
+  keeps client state, so focus and text typed into a form stay (checked in Playwright).
+
+Why polling the database and not PostgreSQL `LISTEN/NOTIFY`: polling needs no trigger, no
+extra long-lived database connection per server process, and no code in every write path.
+It is easy to test and to explain. The cost is one small indexed query per open page
+every 3 seconds: 20 open pages are about 7 queries per second. With many viewers the next
+step is one shared poller per server process (one query per team, not per page), then
+`LISTEN/NOTIFY` (or a message broker when there is more than one server process).
+
+Why SSE and not a websocket: the data goes one way only (server → browser), SSE is plain
+HTTP that route handlers can return directly, and `EventSource` reconnects by itself. A
+websocket would need a separate server.
+
+Why a version and `router.refresh()` and not sending the changed rows: sending content
+would need its own permission rules (chat link, signed-out visitors) and its own client
+rendering, which could drift from the page. A refresh re-uses the page exactly.
+
+Known limits: each open page holds one HTTP connection and one timer on the server;
+serverless hosts may cut long responses earlier than 5 minutes (the browser reconnects).
+A change to a member's profile (name, picture) does not change the version. Two changes
+inside the same 3 seconds give one refresh. Not measured under real load.

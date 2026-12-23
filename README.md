@@ -35,6 +35,16 @@ an HMAC signature before anything is read, matched to the team by its saved repo
 link, and stored as a few short fields; the app never calls GitHub for this. It has only
 been tested with mocked, signed deliveries: no real GitHub delivery has been received yet.
 
+The team page also **updates itself**. When a teammate adds or ticks a task, posts an
+update, joins, starts the team, submits the demo, or repo activity arrives, everyone who
+has the page open sees it within a few seconds, without reloading. A small line says
+"Live" (or "Reconnecting…") and, after new content arrives, "Updated just now". The page
+opens a Server-Sent Events stream (`GET /api/teams/[id]/live`, a long-lived HTTP response
+that the server can keep writing to). The stream carries no team content, only a short
+code that changes when the team's data changes; the page then asks the server to render
+it again, with the same rules as a normal page load. Nothing can be written through the
+stream. See `docs/DECISIONS.md` D-025.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.

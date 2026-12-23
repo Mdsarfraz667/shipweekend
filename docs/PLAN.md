@@ -69,6 +69,7 @@ Later phases (not built, not blocked):
 | `/demos/[id]` | everyone | Demo detail |
 | `/notifications` | signed-in | Own notifications, newest first; mark read (F-13) |
 | `POST /api/webhooks/github` | GitHub (no session) | Route handler: HMAC-signed `ping`/`push`/`pull_request` deliveries → `RepoEvent` (F-16) |
+| `GET /api/teams/[id]/live` | everyone (no session; the team page is public) | Route handler: Server-Sent Events stream of an opaque team version only; the page calls `router.refresh()` on a change (F-17, D-025) |
 
 ## 4. Server actions and permission checks
 
