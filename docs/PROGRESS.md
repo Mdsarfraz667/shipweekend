@@ -522,6 +522,28 @@ are unmerged, and continue from there without redoing merged work.
   `toggleTask` and `assignTask` are not wrapped and would answer 500 on a lock timeout.
   Follow-up (c) from item 2 (owner check before the lock in `closeIdea`/`updateIdea`) is
   still open.
+- 2026-12-24 02:57 (local time; the "05:40" on the entry above was a wrong clock, the
+  order of entries is right) — Launch item 7 merged (feat/25-email-notifications, D-033).
+  Emails for a join request received (to the idea's owner), accepted and declined (to the
+  requester) go through one `EmailSender` interface (`src/server/email/`). The only
+  sender is the console one for development: it logs a masked preview through the
+  redacting logger and refuses to run in production. With no provider configured
+  (`EMAIL_PROVIDER` unset) nothing is sent and the settings page says so. Sending happens
+  after the response, each send is given up after 10 s, and a failure never fails the
+  request (only the error's name is logged). `User.emailNotifications` (migration
+  `20261223192416_email_notifications`, default on) is the setting on the settings page;
+  every email carries a signed unsubscribe link (`/unsubscribe`, key derived from
+  `AUTH_SECRET`, so rotating that secret breaks old links). Titles that look like links
+  are replaced with neutral words, invisible characters are stripped. Security review
+  (no critical or high): five fixes done, one recorded and not fixed. Branch CI with
+  `main` merged in: 1253 Vitest tests, 279 Playwright passed / 4 skipped, 0 flaky.
+  Not verified: no real provider has ever sent a message, and sending through `after()`
+  was seen only in tests. Not fixed: when a GitHub profile has no public email, Auth.js
+  stores the account's primary address without checking that GitHub verified it (D-033);
+  fixing it means overriding the provider's user-info request, which cannot be tested
+  without real GitHub (B-001). A timed-out send is abandoned, not cancelled. In the
+  development preview the unsubscribe link is redacted, so it cannot be clicked. The
+  invalid-token rate limit on `/api/unsubscribe` waits for item 3.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
