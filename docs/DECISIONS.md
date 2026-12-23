@@ -684,11 +684,13 @@ Join request received, accepted and declined are emailed as well as notified in 
 
 - **Interface.** `EmailSender` (`src/server/email/sender.ts`) has one method, `send(message)`,
   and reaches the services as `deps.email`. `createEmailSender()` chooses it from
-  `EMAIL_PROVIDER`. Only the console sender exists; it prints the email in the server log with
-  the address masked. No provider package was added.
+  `EMAIL_PROVIDER`. Only the console sender exists; it writes a preview to the server log
+  (D-031) line by line, with the address masked. The logger hides the unsubscribe token there, and
+  that was kept: a way around the redaction is not worth a link to click in development. No
+  provider package was added.
 - **Production without a provider.** `deps.email` is null: emails are skipped and one warning is
   logged per process. The console sender is refused there, because it would look like working
-  email and it prints message bodies. An unknown provider name is also treated as "none".
+  email and it prints message bodies; it also throws if it is ever run in production. An unknown provider name is also treated as "none".
 - **Who is emailed.** Exactly the users whose rows `notify()` writes for these three types. The
   services put the same rows in a queue inside the transaction (`withRequestEmails` in
   `src/server/email/request-emails.ts`). So bulk declines (role filled, idea closed, team

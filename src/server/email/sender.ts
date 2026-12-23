@@ -1,4 +1,7 @@
 import "server-only";
+import { createLogger } from "@/lib/logger";
+
+const log = createLogger("email");
 
 /*
  * The email interface (docs/DECISIONS.md D-033). Services never import a provider: they get
@@ -52,15 +55,24 @@ export function createEmailSender(env: EnvLike = process.env): EmailSender | nul
   }
 }
 
-/** Development only: prints the email to the server log instead of sending it. */
-export function createConsoleSender(write: (output: string) => void = (output) => console.info(output)): EmailSender {
+/**
+ * Development only: writes the email to the server log instead of sending it. This is the one
+ * place that puts an email's text in a log message on purpose, so it refuses to run in
+ * production even if it is wired in by mistake. One log call per line, because the logger
+ * escapes line breaks. The logger also hides the token in the unsubscribe link.
+ */
+export function createConsoleSender(): EmailSender {
   return {
     async send({ to, subject, text }) {
-      const body = text
-        .split("\n")
-        .map((line) => `  | ${line}`.trimEnd())
-        .join("\n");
-      write(`[email] (console, not sent)\n  To: ${maskAddress(to)}\n  Subject: ${subject}\n${body}`);
+      if (process.env.NODE_ENV === "production") throw new Error("The console email sender must not run in production.");
+      const body = text.trimEnd().split("\n");
+      const lines = [
+        "preview only, not sent",
+        `To: ${maskAddress(to)}`,
+        `Subject: ${subject}`,
+        ...body.map((line) => `| ${line}`.trimEnd()),
+      ];
+      lines.forEach((line) => log.info(line));
     },
   };
 }

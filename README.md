@@ -411,8 +411,9 @@ are emailed too. The address is the one GitHub gave at sign-in; without one, not
 
 **See emails in development.** Sign in as a seeded user (they have `@example.test` addresses;
 other test sign-in users have none), send or answer a join request, and look at the `pnpm dev`
-output. Each email is printed as `[email] (console, not sent)` with its text; the address is
-masked. The unsubscribe link in it works.
+output. Each email is printed line by line under `[email] preview only, not sent`, with the
+address masked. The logger hides the token in the unsubscribe link, so that link cannot be opened
+from the log; `tests/e2e/email-settings.spec.ts` covers the page.
 
 **Plug in a provider.** `EmailSender` in `src/server/email/sender.ts` has one method, `send`.
 Write a sender for the provider, then add a case for its name in `createEmailSender()`, which

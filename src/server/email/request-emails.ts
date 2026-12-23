@@ -1,6 +1,7 @@
 import "server-only";
 import { SEND_TIMEOUT_MS } from "@/config/email";
 import { appOrigin, authSecret } from "@/config/env";
+import { createLogger } from "@/lib/logger";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { buildRequestEmail, isUsableAddress, type RequestEmailType } from "@/server/email/messages";
@@ -15,6 +16,8 @@ import type { NotificationRow } from "@/server/services/notifications";
  * Best effort: if the process stops between commit and send, the email is lost and the
  * notification row, written in the transaction, is what remains.
  */
+
+const log = createLogger("email");
 
 /** Collects the rows a transaction writes; nothing is sent from inside it. */
 export type RequestEmailQueue = { add(rows: readonly NotificationRow[]): void };
@@ -45,7 +48,7 @@ export async function withRequestEmails<T>(
   return result;
 }
 
-/** Error name only: a provider's message can contain the address. */
+/** Error name only: a provider's message can hold the address or the email, in forms the logger does not know. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
@@ -55,14 +58,14 @@ let warnedNoSender = false;
 /** Never rejects. */
 async function deliverRequestEmails(rows: readonly RequestEmailRow[], sender: EmailSender | null): Promise<void> {
   if (!sender) {
-    if (!warnedNoSender) console.warn("[email] no provider is configured (EMAIL_PROVIDER): emails are skipped");
+    if (!warnedNoSender) log.warn("no provider is configured (EMAIL_PROVIDER): emails are skipped");
     warnedNoSender = true;
     return;
   }
   const origin = appOrigin();
   const secret = authSecret();
   if (!origin || !secret) {
-    console.error("[email] skipped: AUTH_URL and AUTH_SECRET are needed to build the links");
+    log.error("skipped: AUTH_URL and AUTH_SECRET are needed to build the links");
     return;
   }
   // One at a time: providers limit requests per second, and one failure must not stop the rest.
@@ -70,7 +73,7 @@ async function deliverRequestEmails(rows: readonly RequestEmailRow[], sender: Em
     try {
       await deliverOne(row, sender, { origin, secret });
     } catch (error) {
-      console.error("[email] send failed", { type: row.type, userId: row.userId, error: errorName(error) });
+      log.error("send failed", { type: row.type, userId: row.userId, error: errorName(error) });
     }
   }
 }

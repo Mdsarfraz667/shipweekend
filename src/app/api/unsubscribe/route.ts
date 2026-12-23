@@ -1,5 +1,7 @@
 import { UNSUBSCRIBE_PAGE_SOURCE } from "@/config/email";
+import { createLogger } from "@/lib/logger";
 import { readBodyCapped } from "@/lib/read-body";
+import { requestIdOf } from "@/lib/request-id";
 import { unsubscribeByToken } from "@/server/services/email-preference";
 
 /*
@@ -37,7 +39,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     return result.ok ? plain(200, "Emails are off.") : plain(400, result.error.message);
   } catch (error) {
-    console.error("[email] unsubscribe failed", error instanceof Error ? error.name : typeof error);
+    createLogger("email", { requestId: requestIdOf(request) }).error("unsubscribe failed", { error });
     return plain(500, "Something went wrong. Please try again.");
   }
 }

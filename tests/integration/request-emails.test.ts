@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEND_TIMEOUT_MS } from "@/config/email";
 import { db } from "@/server/db";
-import type { EmailMessage, EmailSender } from "@/server/email/sender";
+import { createConsoleSender, type EmailMessage, type EmailSender } from "@/server/email/sender";
 import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
 import { err } from "@/server/result";
 import { closeIdea } from "@/server/services/ideas";
@@ -216,7 +216,7 @@ describe("sending never touches the action", () => {
 
     expect([...tried].sort()).toEqual(["ben@example.test", "rival@example.test"]);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![1]).toMatchObject({ error: "EmailTimeoutError" });
+    expect(String(log.mock.calls[0]![0])).toContain("EmailTimeoutError");
   });
 
   it("without a sender (production, nothing configured) the action works and one warning is logged", async () => {
@@ -228,6 +228,22 @@ describe("sending never touches the action", () => {
     const asked = await requestToJoin(other.id, { ideaId: s.idea.id, roleSlotId: s.roleSlots[1]!.id }, testDeps({ email: null }));
     expect(asked.ok).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a provider that throws", { send: async (m: EmailMessage) => Promise.reject(new Error(`no: ${m.to} ${m.text}`)) }],
+    ["the console sender, wired in by mistake", createConsoleSender()],
+  ])("production log lines hold no address, subject or body: %s", async (_name, email) => {
+    const s = await setup();
+    vi.stubEnv("NODE_ENV", "production");
+    const lines: string[] = [];
+    for (const level of ["debug", "info", "warn", "error"] as const) {
+      vi.spyOn(console, level).mockImplementation((line: string) => void lines.push(line));
+    }
+    expect((await ask(s, email)).ok).toBe(true);
+    const entry = lines.map((line) => JSON.parse(line)).find(({ scope }) => scope === "email");
+    expect(entry).toMatchObject({ level: "error", message: "send failed", fields: { userId: s.owner.id, error: "Error" } });
+    expect(lines.join("\n")).not.toMatch(/example\.test|Habit tracker|asked to join|unsubscribe/);
   });
 
   it.each(["AUTH_URL", "AUTH_SECRET"])("sends nothing without %s: no link would be right", async (name) => {

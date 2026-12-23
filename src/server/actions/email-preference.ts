@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createLogger } from "@/lib/logger";
 import { requireUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import { updateEmailPreference } from "@/server/services/email-preference";
@@ -10,6 +11,7 @@ export type EmailPreferenceState = {
   message?: string;
 };
 
+const log = createLogger("email");
 const SETTINGS_PATH = "/settings/profile";
 
 /** Thin action: session → service → form state. An unticked checkbox sends no field at all. */
@@ -23,7 +25,7 @@ export async function saveEmailPreference(
     const result = await updateEmailPreference(user.id, { emailNotifications }, getDeps());
     if (!result.ok) return { status: "error", message: result.error.message };
   } catch (error) {
-    console.error("[email] saveEmailPreference failed", error);
+    log.error("saveEmailPreference failed", { error });
     return { status: "error", message: "Something went wrong. Please try again." };
   }
   revalidatePath(SETTINGS_PATH);
