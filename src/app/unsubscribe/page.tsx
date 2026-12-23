@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { Button, Card } from "@/components/ui";
 import { UNSUBSCRIBE_PAGE_SOURCE } from "@/config/email";
+import { limitInvalidToken } from "@/server/email/unsubscribe-limit";
 import { getEmailPreferenceByToken } from "@/server/services/email-preference";
 
 export const metadata: Metadata = { title: "Email settings", robots: { index: false, follow: false } };
@@ -15,6 +17,11 @@ const SETTINGS_LINK = <Link href="/settings/profile">profile settings</Link>;
  */
 export default async function UnsubscribePage({ searchParams }: PageProps<"/unsubscribe">) {
   const { token } = await searchParams;
+  if (typeof token === "string") {
+    const limited = await limitInvalidToken(token, await headers());
+    // A page cannot set the status 429; POST /api/unsubscribe does.
+    if (!limited.ok) return <Message title="Too many links that do not work"><p>{limited.error.message}</p></Message>;
+  }
   const preference = typeof token === "string" ? await getEmailPreferenceByToken(token) : null;
 
   if (!preference || typeof token !== "string") {

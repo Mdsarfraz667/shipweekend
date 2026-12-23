@@ -27,6 +27,9 @@ async function requestCount() {
   return db.joinRequest.count();
 }
 
+/** An ERROR this old is checked again; one from the last minute is reused (D-030). */
+const EARLIER = new Date(TEST_NOW.getTime() - 60_000);
+
 describe("requestToJoin", () => {
   it("creates a PENDING request with the trimmed message", async () => {
     const { requester, idea, roleSlots } = await setup();
@@ -98,7 +101,7 @@ describe("requestToJoin", () => {
     "rejects a %s requester when the GitHub check errors (GATE_ERROR) and writes nothing",
     async (gate) => {
       const { idea, roleSlots } = await setup();
-      const user = await createUser({ gate });
+      const user = await createUser({ gate, now: EARLIER });
       const github = fakeGithub({ ok: false, reason: "GitHub returned HTTP 502." });
       const result = await requestToJoin(user.id, { ideaId: idea.id, roleSlotId: roleSlots[0]!.id }, testDeps({ github }));
       expect(result).toMatchObject({ ok: false, error: { code: "GATE_ERROR" } });
@@ -112,7 +115,7 @@ describe("requestToJoin", () => {
     "rejects a %s requester when the GitHub client throws (GATE_ERROR) and writes nothing",
     async (gate) => {
       const { idea, roleSlots } = await setup();
-      const user = await createUser({ gate });
+      const user = await createUser({ gate, now: EARLIER });
       const calls: string[] = [];
       const github = {
         fetchStats: async (userId: string): Promise<never> => {

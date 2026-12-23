@@ -8,8 +8,10 @@ import { checkGate } from "./check";
  * with the session user's id, never an id from the client.
  *
  * - fresh PASSED → ok; fresh FAILED → GATE_FAILED (no GitHub call)
- * - UNCHECKED / stale / ERROR → one check through `deps.github`, then
+ * - ERROR from the last minute → GATE_ERROR (no GitHub call)
+ * - UNCHECKED / stale / older ERROR → one check through `deps.github`, then
  *   ok / GATE_FAILED / GATE_ERROR. ERROR never lets the action through.
+ * - too many such checks → RATE_LIMITED
  * - unknown user → UNAUTHENTICATED
  */
 export async function requireEligibleDeveloper(userId: string, deps: Deps): Promise<Result<void>> {

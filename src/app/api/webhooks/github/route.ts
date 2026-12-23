@@ -1,4 +1,5 @@
 import { githubWebhookSecret } from "@/config/env";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { WEBHOOK_LIMITS } from "@/config/webhooks";
 import {
   isValidDeliveryId,
@@ -9,20 +10,22 @@ import {
 import { createLogger, type Logger } from "@/lib/logger";
 import { readBodyCapped } from "@/lib/read-body";
 import { requestIdOf } from "@/lib/request-id";
+import { clientSubject } from "@/server/rate-limit/client-subject";
+import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
 import { recordRepoEvent } from "@/server/services/repo-events";
 
 /*
  * POST /api/webhooks/github (F-16, docs/DECISIONS.md D-024).
  * No session, cookies or CSRF token: the HMAC signature is the authentication. The
  * proxy matcher skips /api, so nothing redirects. This route never calls GitHub.
- * Order of checks: secret → size → signature (raw bytes) → event → JSON + Zod → team → insert.
+ * Order of checks: rate limit per address (D-030) → secret → size → signature (raw bytes) → event → JSON + Zod → team → insert.
  */
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function reply(status: number, body: Record<string, string>): Response {
-  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+function reply(status: number, body: Record<string, string>, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
 function refuse(log: Logger, status: number, error: string, why: { reason: string; event?: string }): Response {
@@ -34,6 +37,10 @@ const noContent = (): Response => new Response(null, { status: 204, headers: { "
 
 export async function POST(request: Request): Promise<Response> {
   const log = createLogger("webhook", { requestId: requestIdOf(request) });
+  // The guard logs refusals, at most once a minute: a line for each would be the flood itself.
+  const limited = await enforceRateLimit(RATE_LIMITS.webhook, clientSubject(request.headers), new Date());
+  if (!limited.ok) return reply(429, { error: "Too many requests." }, retryAfterHeader(limited));
+
   const secret = githubWebhookSecret();
   if (!secret) {
     log.warn("delivery refused", { reason: "GITHUB_WEBHOOK_SECRET is not configured" });
