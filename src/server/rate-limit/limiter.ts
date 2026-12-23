@@ -1,7 +1,11 @@
 import "server-only";
 import { RATE_LIMIT_CLEANUP_BATCH, type RateLimitRule } from "@/config/rate-limits";
 import { secondsUntil } from "@/lib/rate-limit";
+import { createLogger } from "@/lib/logger";
 import { db } from "@/server/db";
+import { describeDbError } from "@/server/db-error";
+
+const log = createLogger("rate-limit");
 
 export type RateLimitDecision = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
@@ -24,7 +28,7 @@ async function deleteEndedWindows(now: Date): Promise<void> {
         ORDER BY "expiresAt" LIMIT ${RATE_LIMIT_CLEANUP_BATCH} FOR UPDATE SKIP LOCKED
       )`;
   } catch (error) {
-    console.error("[rate-limit] could not delete old rows", error instanceof Error ? error.name : "unknown");
+    log.error("could not delete old rows", describeDbError(error));
   }
 }
 

@@ -5,6 +5,7 @@ import { GITHUB_LOGIN_PATTERN, normaliseRepoUrl, safeGithubUrl, type RepoEventDa
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { fromZodError, ok, type Result } from "@/server/result";
+import { translateOrThrow } from "@/server/services/team-lock";
 
 /*
  * F-16: store one verified GitHub delivery for every team whose repository it is
@@ -72,9 +73,13 @@ export async function recordRepoEvent(
   if (teamIds.length === 0) return ok({ status: "no-team" });
 
   const occurredAt = deps.now();
-  const { count } = await db.repoEvent.createMany({
-    data: teamIds.map((teamId) => ({ teamId, deliveryId, occurredAt, ...event })),
-    skipDuplicates: true,
-  });
-  return ok(count === 0 ? { status: "duplicate" } : { status: "recorded", teams: count });
+  try {
+    const { count } = await db.repoEvent.createMany({
+      data: teamIds.map((teamId) => ({ teamId, deliveryId, occurredAt, ...event })),
+      skipDuplicates: true,
+    });
+    return ok(count === 0 ? { status: "duplicate" } : { status: "recorded", teams: count });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }

@@ -512,14 +512,20 @@ nothing is changed, and the existing close form shows that message.
 Evidence: tests/integration/team-lock-timeout.test.ts holds the row from a second connection
 for longer than the timeout, then repeats the call once the row is free.
 
-Rejected: setting `lock_timeout` on the database role or the connection (one setting for
-everything, but migrations and the seed would get it too, and it is not visible in the
-code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
+Rejected: setting `lock_timeout` on the database role (migrations and the seed would get it
+too, and it is not visible in the code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
 save one indexed read).
 
 Known limits: inserts that point to a team (tasks, progress updates, participation
 confirmations, webhook events) take a key-share lock on the Team row through the foreign
 key. They also wait while the row is locked, and they have no lock timeout.
+
+Correction (D-031): this record first also rejected a timeout on the connection because
+"migrations and the seed would get it too". That was wrong for the app's pool: both build
+their own client and never use `src/server/db.ts`. The pool now has a `lock_timeout`, which
+also covers what was a known limit here: inserts that point to a team (tasks, progress
+updates, participation confirmations, webhook events) wait for a key-share lock on the Team
+row, and now return the same CONFLICT.
 
 ## D-029 Live streams are capped per viewer, end after 50 seconds, and fall back to polling
 D-025 left two gaps: nothing limited how many streams one client opens, and a host that cuts
@@ -632,15 +638,29 @@ and the live routes are limited. The audit of every entry point is in
   not help. The test sign-in has its own rule (3000 per 10 minutes). It is used only while
   `isTestLoginEnabled()` is true, which is never in production. There is no switch that
   turns rate limiting off.
-- **Webhook: per address, before the body is read.** There is no limit shared by all
-  senders, because anyone could use it up and lock GitHub out. GitHub does not send a failed
+- **Webhook: per address, before anything else**, also before the body is read. Only the
+  first refusal per address per minute is logged: a line per refused request is the flood the
+  limit exists to stop. That memory is per process. There is no limit shared by all senders, because anyone could use it up and lock GitHub out. GitHub does not send a failed
   delivery again by itself, so the number is high.
 - **Client address:** the last `TRUSTED_PROXY_HOPS` entries of `X-Forwarded-For` (default 1)
   were written by our own proxies, and the first of those is the client. Anything before
   them was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes
   the app can only be reached through that proxy.** Next.js fills the header from the socket
   only when it is missing, so a client that connects directly can write any address.
-- **When the limiter fails** (always logged): sign-in, the webhook and the live routes stay
+- **Log lines hold no address and no user id.** They name the rule, and a refused webhook also
+  carries `keyTag`: 8 characters of an HMAC with a random key made at start-up. It tells two
+  senders apart in one process's log. It cannot be turned back into an address by trying all
+  of them, and it changes on restart. A plain hash could be: there are only 4 billion IPv4
+  addresses.
+- **`/health` and `/health/live` are not limited.** `/health/live` does no work. All `/health`
+  probes share one query, so a flood holds one connection and logs one line a minute (D-031).
+  A counter in PostgreSQL would cost more than that `SELECT 1` and fail with the database it
+  reports on. Any limit could also answer a load balancer with 429, which it reads as "this
+  instance is down": a stranger sharing or faking its address could take the app offline.
+  Limit these at the host if needed, or keep them off the public network.
+- **When the limiter fails** (always logged, with the Prisma code and SQLSTATE). A timeout
+  counts as a failure too: 5 seconds for the row lock, 12 for the statement or a connection
+  (D-031): sign-in, the webhook and the live routes stay
   open. OAuth and the signature still protect sign-in and the webhook, and closing them would
   lock everybody out or lose deliveries. An open team page must keep updating. Ideas, join
   requests, re-checks, updates and tasks are refused with a general message: they need the
@@ -648,9 +668,95 @@ and the live routes are limited. The audit of every entry point is in
 
 Rejected: counters in process memory for everything (each instance counts alone and forgets
 on restart); Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does not run
-for `/api`, does not know the user, and would add a query to every page); an environment flag
-to switch limits off for tests (it could be switched on in production).
+for `/api`, does not know the user, and would add a query to every page); an environment flag to switch limits off for tests (it could be switched on in production).
 
 Known limits: except on the live routes, every counted call costs one small database write,
-and calls with the same key wait for each other's row lock. A large flood must be stopped at the host or CDN. Addresses
-are stored as plain text until a later call deletes the ended row.
+and calls with the same key wait for each other's row lock. A large
+flood must be stopped at the host or CDN. Addresses are stored as plain text until a later
+call deletes the ended row. While the database hangs, a call can wait up to 12 seconds for the
+limiter before the rule above applies, and then wait again for its own query. GitHub gives up
+on a delivery after 10 seconds, so that delivery is lost until someone sends it again.
+
+## D-031 Health endpoints, a small redacting logger, and dumps with `pg_dump`
+**Health.** `GET /health` runs `SELECT 1` through the app's own Prisma client and answers 200
+or 503 within 2 seconds (`src/config/health.ts`). It is public, so the body holds only the
+status, ok/fail per check and a timestamp; the reason goes to the log. Never cached. All
+probes share one running query and none starts another before it has ended, so `/health`
+holds at most one pooled connection. The connection limits below end a hung query, so after
+a hang the endpoint can need up to 26 seconds (12 for a connection, 14 for the query) to say
+"ok" again. The log gets a line when the state changes, and one a minute while it fails.
+
+`GET /health/live` never touches the database. A host that *restarts* instances on a failed
+check must use this one: with `/health`, a database outage would restart every healthy
+instance. Load balancers and uptime monitors use `/health`.
+
+**Connection limits** (`src/config/database.ts`, for the whole app). pg waits for ever by
+default: for a free connection, a lock, or a network that is gone.
+
+| Limit | Value | Why |
+|---|---|---|
+| `lock_timeout` | 5 s | The value `lockTeam` sets per transaction (D-028); SQLSTATE 55P03 |
+| `statement_timeout` | 12 s | Above two lock waits: a queued `FOR UPDATE` waits for its turn, then for the holder, up to 5 s each. SQLSTATE 57014, also answered with "try again" by `translateOrThrow` |
+| `query_timeout` (client) | 14 s | Only when the server or network is silent; pg drops the connection |
+| `idle_in_transaction_session_timeout` | 20 s | Above Prisma's own 15 s limit; frees locks of a dead process |
+| `connectionTimeoutMillis` | 12 s | Above Prisma's 10 s `maxWait`, so transactions still get P2028 |
+
+The three server settings are sent when the connection starts. **PgBouncer-style poolers
+refuse unknown start-up settings** unless told to ignore them, and in transaction mode would
+ignore them anyway: use the host's direct connection URL for `DATABASE_URL`, or test the
+pooled one first. Migrations and the seed build their own client and are not affected.
+
+`translateOrThrow` turns a database error into "try again" or "just filled" for the user. It
+now also logs each one at `warn` with the Prisma code, SQLSTATE and constraint, never a row
+value: otherwise an exhausted pool would look like "someone else is updating this team" to
+everybody and leave no trace.
+
+**Logger.** `src/lib/logger.ts`: levels, `LOG_LEVEL` (default `info`), one JSON object per
+line in production (`time`, `level`, `scope`, `message`, `fields`), a readable line
+elsewhere. ESLint `no-console` covers `src/` except that file. It is not `server-only`
+because the browser side of the live stream logs one warning through it.
+
+**What is redacted** (`src/lib/log-redact.ts`), in two ways:
+- by field name: cookies, authorization, tokens, secrets, passwords, sessions, signatures,
+  emails, bodies, payloads, API and access keys;
+- by value, in every string including error messages, error names and field names: the exact
+  values of the secret environment variables and the password inside a database URL, URLs
+  with credentials (also URL-encoded), GitHub tokens, Bearer/Basic values, JWTs, Auth.js
+  cookies, `sha256=` signatures, `access_token` and similar as `name=value` or JSON, OAuth
+  `code=`/`state=`, email addresses.
+
+The development format escapes control characters, so a value cannot fake a second line.
+
+Errors keep name, message, code, stack frames and an `Error` cause, nothing else. Prisma
+messages keep only their last paragraph, because the text before it quotes the query's
+arguments. Objects with a class (`Request`, `Headers`) are logged as their class name.
+
+**Where lines come from.** Webhook deliveries (accepted, or refused with the reason), failed
+sign-ins (the Auth.js `logger` option), failed gate checks, caught service errors, and
+everything uncaught through `onRequestError` in `src/instrumentation.ts`, without the query
+string or headers. Webhook, live stream and health lines carry a `requestId`: the host's
+`x-request-id` when it is a plain short token, else a new UUID. Server actions have none: it
+would need the proxy to set a header for every page.
+
+**Backups.** `scripts/backup.sh` and `scripts/restore.sh` wrap `pg_dump`/`pg_restore`; see
+`docs/BACKUP.md`. They read `BACKUP_DATABASE_URL` and `RESTORE_DATABASE_URL`, not
+`DATABASE_URL`, so an exported app variable can never become the target of a restore. Both
+refuse client tools whose major version is not the server's: pg_restore 17 and newer send
+`transaction_timeout`, which PostgreSQL 16 rejects (this failed on CI, where the runner has
+version 18), and a newer pg_dump writes files that pg_restore 16 cannot read. Both read the
+whole dump once, because `pg_restore --list` only looks at the start of the file.
+
+Rejected: pino or winston (a dependency, worker-thread transports and bundler settings for
+what is under 200 lines here); logging every request (the host already does); a separate
+connection for the health check (it would say "ok" while the app's own pool is unusable);
+wrapping `console` globally (it would change what libraries print).
+
+Known limits: **Next.js also prints uncaught errors itself**, as plain text and without our
+redaction, next to our JSON line; there is no supported way to switch that off. For a
+Prisma validation error (a wrong type reaching Prisma, so a bug in our own code) that text
+quotes the query's arguments. `errorFormat: "minimal"` does not help: it is already Prisma's
+default in production, and in 7.10 it still prints them. Our own line leaves them out. Redaction by
+pattern cannot recognise a secret with no known shape, or a user's text quoted in a database
+error, nor a database password shorter than 8 characters. In production builds, class names inside minified code are shortened (`"name":"w"`), so
+Auth.js errors also log their `type`. A refused webhook costs one log line per request, up to
+the limit per address in D-030.

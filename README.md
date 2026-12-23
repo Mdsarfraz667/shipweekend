@@ -116,7 +116,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 
 | Name | What it is for | Required? | Example (placeholder) |
 |---|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection used by the app and every `pnpm db:*` script. | Yes | `postgresql://postgres:postgres@localhost:5432/shipweekend_dev` |
+| `DATABASE_URL` | PostgreSQL connection used by the app and every `pnpm db:*` script. Use a direct URL, not a PgBouncer-style pooled one (D-031). | Yes | `postgresql://postgres:postgres@localhost:5432/shipweekend_dev` |
 | `TEST_DATABASE_URL` | Base database for Vitest. Inside a git worktree `.worktrees/<name>` the tests use `<db>_<name>`; Playwright uses `<db>_e2e[_<name>]`. Tests wipe these databases. | Yes for tests | `postgresql://postgres:postgres@localhost:5432/shipweekend_test` |
 | `AUTH_SECRET` | Signs and encrypts the Auth.js session cookie (JWT). | Yes | output of `openssl rand -base64 32` |
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
@@ -127,6 +127,8 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
 | `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
+| `LOG_LEVEL` | Least severe server log lines to write: `debug`, `info`, `warn`, `error`. | No (default `info`) | `warn` |
+| `BACKUP_DATABASE_URL`, `RESTORE_DATABASE_URL` | Source and target of `scripts/backup.sh` and `scripts/restore.sh`. Set in the shell for one command, not in `.env`. | Only for those scripts | — |
 | `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
@@ -262,6 +264,7 @@ prisma/
   migrations/            the v1-core schema (D-004) + notifications (D-021)
   seed.ts, seed/         development seed (guard, data, run)
 scripts/race-loop.sh     runs the race test 20 times
+scripts/backup.sh, restore.sh   database dump and restore (docs/BACKUP.md)
 src/
   app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /u/[username],
                          /ideas, /ideas/new, /ideas/[id], /ideas/[id]/edit, /teams/[id],
@@ -330,6 +333,31 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   signed payloads only; GitHub needs a public URL (`docs/SETUP_FOR_HUMAN.md` §8).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
+
+## Health
+
+- `GET /health`: 200 `{"status":"ok","checks":{"database":"ok"},"timestamp":"…"}` when the
+  database answers, 503 with `"unavailable"` and `"fail"` when it does not within 2 seconds.
+  For load balancers and uptime monitors.
+- `GET /health/live`: 200 while the process answers; no database. For hosts that restart
+  instances when a check fails.
+
+Both are public, never cached, answer `HEAD` too, and say nothing about the cause.
+
+## Logging
+
+Server code logs through `createLogger(scope)` in `src/lib/logger.ts`; ESLint refuses
+`console` elsewhere in `src/`. Production writes one JSON object per line to stdout/stderr,
+development a readable line. `LOG_LEVEL` sets the threshold. Secrets, tokens, cookies,
+signatures, request bodies and email addresses are removed first (`src/lib/log-redact.ts`).
+Next.js also prints uncaught errors itself, unredacted, next to our line. See D-031, also for
+the time limits on database connections (`src/config/database.ts`).
+
+## Backups
+
+`scripts/backup.sh` and `scripts/restore.sh` dump and restore the database; the procedure,
+schedule and a restore drill are in `docs/BACKUP.md`. Nothing runs them automatically, and
+they have only been exercised locally.
 
 ## Owner dashboard (F-14)
 

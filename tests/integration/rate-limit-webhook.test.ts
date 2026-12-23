@@ -79,6 +79,30 @@ describe("POST /api/webhooks/github rate limit", () => {
     expect((await POST(delivery(`${randomUUID()}, 9.9.9.9, ${FLOODER}`))).status).toBe(429);
   });
 
+  it("logs one line per address for many refusals, without the address", async () => {
+    const [first, second] = ["203.0.113.21", "203.0.113.22"];
+    await useUpBudget(first);
+    await useUpBudget(second);
+    const warn = vi.mocked(console.warn);
+    vi.stubEnv("NODE_ENV", "production");
+
+    for (let i = 0; i < 5; i++) for (const ip of [first, second]) expect((await POST(delivery(ip))).status).toBe(429);
+
+    const lines = warn.mock.calls.map(([line]) => String(line));
+    const fields = lines.map((line) => JSON.parse(line).fields as { rule: string; keyTag: string });
+    expect(fields).toMatchObject([{ rule: "webhook" }, { rule: "webhook" }]);
+    expect(new Set(fields.map(({ keyTag }) => keyTag)).size).toBe(2);
+    for (const { keyTag } of fields) expect(keyTag).toMatch(/^[0-9a-f]{8}$/);
+    expect(lines.join()).not.toContain("203.0.113");
+  });
+
+  it("runs before the check for a missing secret, which logs a line per request", async () => {
+    vi.stubEnv("GITHUB_WEBHOOK_SECRET", "");
+    await useUpBudget(FLOODER);
+    expect((await POST(delivery(FLOODER))).status).toBe(429);
+    expect((await POST(delivery(GITHUB))).status).toBe(503);
+  });
+
   it("still checks the signature when the limiter is broken", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await db.$executeRaw`ALTER TABLE "RateLimit" RENAME TO "RateLimitGone"`;

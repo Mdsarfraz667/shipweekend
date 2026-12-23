@@ -48,6 +48,7 @@ database. The only limit of any kind was the 60-second cooldown on the gate re-c
 | `GET /ideas?q=…` | 80 characters, 5 words, 100 per filter value | Unlimited unindexed `ILIKE` scans (one count and one list query per request) | Limit at the host/CDN, or per IP later |
 | `/demos`, `/`, `/ideas/[id]`, `/teams/[id]`, `/u/[username]` | Page size | Several indexed queries per request | Limit at the host/CDN |
 | `/_next/image` | Only `avatars.githubusercontent.com` | Make the server resize many different avatars | Limit at the host/CDN |
+| `GET /health`, `GET /health/live` (added after the audit, D-031) | One shared `SELECT 1`, 2 s answer, one log line per minute; `live` does no work | Cheap requests only | None in the app |
 | `/dev/gate-preview` | Off when `NODE_ENV=production`, auth | Nothing | None needed |
 
 ## After
@@ -87,9 +88,10 @@ same protection as in the table above.
 
 | Entry point | Limit | Key | Response when limited |
 |---|---|---|---|
-| `POST /api/webhooks/github` | 300 per min, before the body is read | address (`webhook`) | 429, JSON |
+| `POST /api/webhooks/github` | 300 per min, before anything else | address (`webhook`) | 429, JSON |
 | `GET /api/teams/[id]/live` | 30 per min per user, 150 per min per address, in memory per process; plus the cap on open streams (D-029) | user or address (`live-stream-*`) | 429, JSON; the page polls after three tries |
 | `GET /api/teams/[id]/live/version` (added after the audit, D-029) | 60 per min per user, 300 per min per address, in memory per process | user or address (`live-poll-*`) | 429, JSON; the page waits for its next poll |
+| `GET /health`, `GET /health/live` | none, on purpose | — | — |
 | `/ideas?q=…`, `/demos`, `/` and the detail pages | unchanged | — | — |
 | `/_next/image`, `/dev/gate-preview` | unchanged | — | — |
 
@@ -99,6 +101,8 @@ same protection as in the table above.
   already owns, so the table does not grow.
 - **Search and public pages.** A counter would add a database write to every page view, and
   the cost there is already the database. Limit these at the host or CDN.
+- **`/health` and `/health/live`.** All probes share one query, and a 429 would make a load
+  balancer drop a healthy instance (D-030).
 - **The live routes across several instances.** Their counters are per process, so the real
   limit is multiplied by the number of instances. D-030 says why that is acceptable.
 - **A flood from many addresses.** Limits per address cannot stop it. That is the host's job.

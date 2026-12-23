@@ -1,18 +1,15 @@
 import "server-only";
 import type { RateLimitRule } from "@/config/rate-limits";
 import { rateLimitKey, tooManyMessage } from "@/lib/rate-limit";
+import { createLogger } from "@/lib/logger";
 import type { AppError } from "@/server/result";
+import { describeDbError } from "@/server/db-error";
 import { postgresRateLimiter, type RateLimiter } from "./limiter";
+
+const log = createLogger("rate-limit");
 
 /** The failure can be returned as it is from any service that returns a `Result`. */
 export type RateLimitCheck = { ok: true } | { ok: false; error: AppError; retryAfterSeconds?: number };
-
-/** Error name and code only: a database message can quote the key (a user id or an address). */
-function describeError(error: unknown): string {
-  const name = error instanceof Error ? error.name : "unknown";
-  const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
-  return code ? `${name} ${code}` : name;
-}
 
 /**
  * The one check every limited entry point calls. `subject` is the signed-in user's id or
@@ -30,7 +27,7 @@ export async function enforceRateLimit(
     const { retryAfterSeconds } = decision;
     return { ok: false, error: { code: "RATE_LIMITED", message: tooManyMessage(rule, retryAfterSeconds) }, retryAfterSeconds };
   } catch (error) {
-    console.error(`[rate-limit] ${rule.name} check failed (${rule.onError})`, describeError(error));
+    log.error("check failed", { rule: rule.name, onError: rule.onError, ...describeDbError(error) });
     if (rule.onError === "allow") return { ok: true };
     return { ok: false, error: { code: "INTERNAL", message: "Something went wrong. Please try again." } };
   }

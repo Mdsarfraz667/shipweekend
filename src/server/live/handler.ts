@@ -1,6 +1,7 @@
 import "server-only";
 import { LIVE_CLIENT_TIMING, LIVE_STREAM_LIMITS, type LiveStreamLimits } from "@/config/live";
 import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
+import { createLogger } from "@/lib/logger";
 import { recordIdSchema } from "@/lib/record-id";
 import { getTeamLiveVersion } from "@/server/queries/live";
 import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
@@ -10,7 +11,7 @@ import { createStreamLimiter, type StreamLimiter } from "./stream-limiter";
 import { createTeamLiveStream } from "./team-stream";
 import { liveViewerSlot, type LiveViewerSlot } from "./viewer";
 
-const LOG = "[live:team]";
+const log = createLogger("live");
 
 export type LiveRouteContext = { params: Promise<{ id: string }> };
 
@@ -75,7 +76,7 @@ async function readVersion(teamId: string, loadVersion: LoadVersion): Promise<st
   try {
     return (await loadVersion(teamId)) ?? errorAnswer(404, "Team not found.");
   } catch (error) {
-    console.error(LOG, "could not read the version", teamId, describeError(error));
+    log.error("could not read the version", { teamId, error: describeError(error) });
     return errorAnswer(500, "Internal error.");
   }
 }
@@ -134,7 +135,8 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): Liv
         loadVersion: () => loadVersion(teamId),
         limits,
         signal: request.signal,
-        onError: (error) => console.error(LOG, "version check failed, closing the stream", teamId, describeError(error)),
+        onError: (error) =>
+          log.error("version check failed, closing the stream", { teamId, error: describeError(error) }),
         onRelease: release,
       });
       return new Response(body, { headers: STREAM_HEADERS });
