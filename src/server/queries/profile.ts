@@ -95,3 +95,10 @@ export async function getEditableProfile(userId: string): Promise<EditableProfil
     },
   });
 }
+
+export type EmailSettings = { email: string | null; emailNotifications: boolean };
+
+/** The signed-in user's own address and email switch (D-033). Never use it for another user. */
+export async function getEmailSettings(userId: string): Promise<EmailSettings | null> {
+  return db.user.findUnique({ where: { id: userId }, select: { email: true, emailNotifications: true } });
+}
