@@ -5,8 +5,9 @@ import { db } from "@/server/db";
 import { recheckGateForUser } from "@/server/gate/recheck";
 import { createIdea } from "@/server/services/ideas";
 import { requestToJoin } from "@/server/services/join-requests";
+import { addTask, postUpdate } from "@/server/services/teams";
 import { resetDb } from "../setup/reset-db";
-import { createIdeaWithTeam, createUser, fakeGithub, TEST_NOW, testDeps } from "../factories";
+import { addMember, createIdeaWithTeam, createUser, fakeGithub, TEST_NOW, testDeps } from "../factories";
 
 const at = (seconds: number) => new Date(TEST_NOW.getTime() + seconds * 1000);
 
@@ -115,5 +116,47 @@ describe("gate re-check", () => {
     const github = fakeGithub();
     await Promise.all(Array.from({ length: limit * 3 }, () => recheckGateForUser(ana.id, testDeps({ github }))));
     expect(github.calls.length).toBeLessThanOrEqual(limit);
+  });
+});
+
+describe.each([
+  {
+    name: "progress updates",
+    rule: RATE_LIMITS.postUpdate,
+    write: (userId: string, teamId: string) => postUpdate(userId, { teamId, body: "Auth works." }, testDeps()),
+    invalid: (userId: string, teamId: string) => postUpdate(userId, { teamId, body: "" }, testDeps()),
+    count: (teamId: string) => db.progressUpdate.count({ where: { teamId } }),
+  },
+  {
+    name: "team tasks",
+    rule: RATE_LIMITS.addTask,
+    write: (userId: string, teamId: string) => addTask(userId, { teamId, title: "Write the README" }, testDeps()),
+    invalid: (userId: string, teamId: string) => addTask(userId, { teamId, title: "" }, testDeps()),
+    count: (teamId: string) => db.task.count({ where: { teamId } }),
+  },
+])("$name", ({ rule, write, invalid, count }) => {
+  async function seed() {
+    const [owner, member, stranger] = [await createUser(), await createUser(), await createUser()];
+    const { team, roleSlots } = await createIdeaWithTeam({ ownerId: owner.id });
+    await addMember({ teamId: team.id, userId: member.id, roleSlotId: roleSlots[0]!.id });
+    return { teamId: team.id, ownerId: owner.id, memberId: member.id, strangerId: stranger.id };
+  }
+
+  it("refuses the call after the limit, writes nothing, and leaves teammates alone", async () => {
+    const { teamId, ownerId, memberId } = await seed();
+    for (let i = 0; i < rule.limit; i++) expect(await write(memberId, teamId)).toMatchObject({ ok: true });
+
+    const refused = await write(memberId, teamId);
+
+    expect(refused).toMatchObject({ ok: false, error: { code: "RATE_LIMITED" }, retryAfterSeconds: rule.windowSeconds });
+    expect(await count(teamId)).toBe(rule.limit);
+    expect(await write(ownerId, teamId)).toMatchObject({ ok: true });
+  });
+
+  it("mistakes and refused strangers do not use up a budget", async () => {
+    const { teamId, memberId, strangerId } = await seed();
+    await invalid(memberId, teamId);
+    expect(await write(strangerId, teamId)).toMatchObject({ ok: false });
+    expect(await db.rateLimit.count()).toBe(0);
   });
 });

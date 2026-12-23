@@ -77,8 +77,9 @@ same protection as in the table above.
 | `updateIdeaAction`, `closeIdeaAction`, `rescheduleIdeaAction` | unchanged | — | — |
 | `acceptRequestAction`, `declineRequestAction` | unchanged | — | — |
 | `saveProfile` | unchanged | — | — |
+| `postUpdateAction` | 30 per hour, members only | user (`post-update`) | Message (`role="alert"`) |
+| `addTaskAction` | 60 per hour, members only | user (`add-task`) | Message (`role="alert"`) |
 | `updateTeamSettingsAction`, `startTeamAction`, `toggleTaskAction`, `assignTaskAction` | unchanged | — | — |
-| `addTaskAction`, `postUpdateAction` | unchanged | — | — |
 | `submitDemoAction`, `confirmParticipationAction` | unchanged | — | — |
 | `markNotificationReadAction`, `markAllNotificationsReadAction` | unchanged | — | — |
 
@@ -87,18 +88,17 @@ same protection as in the table above.
 | Entry point | Limit | Key | Response when limited |
 |---|---|---|---|
 | `POST /api/webhooks/github` | 300 per min, before the body is read | address (`webhook`) | 429, JSON |
-| `GET /api/teams/[id]/live` | unchanged here | — | — |
+| `GET /api/teams/[id]/live` | 30 per min per user, 150 per min per address, in memory per process; plus the cap on open streams (D-029) | user or address (`live-stream-*`) | 429, JSON; the page polls after three tries |
+| `GET /api/teams/[id]/live/version` (added after the audit, D-029) | 60 per min per user, 300 per min per address, in memory per process | user or address (`live-poll-*`) | 429, JSON; the page waits for its next poll |
 | `/ideas?q=…`, `/demos`, `/` and the detail pages | unchanged | — | — |
 | `/_next/image`, `/dev/gate-preview` | unchanged | — | — |
 
 ## Still not limited, and why
 
-- **Team updates and tasks.** A member can add rows without end, but only on their own team.
-  Updates are public, so `postUpdateAction` should be next.
-- **Profile saves, idea edits, team settings, demo saves.** They rewrite rows the user
+- **Profile saves, idea edits, team settings, task changes, demo saves.** They rewrite rows the user
   already owns, so the table does not grow.
 - **Search and public pages.** A counter would add a database write to every page view, and
   the cost there is already the database. Limit these at the host or CDN.
-- **Open live streams.** They need a cap on how many are open, not a rate. That is separate
-  work.
+- **The live routes across several instances.** Their counters are per process, so the real
+  limit is multiplied by the number of instances. D-030 says why that is acceptable.
 - **A flood from many addresses.** Limits per address cannot stop it. That is the host's job.

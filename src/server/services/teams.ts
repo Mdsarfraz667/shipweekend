@@ -1,11 +1,13 @@
 import "server-only";
 import { z } from "zod";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { TEAM_LIMITS } from "@/config/teams";
 import { isWeekendOver } from "@/lib/dates";
 import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import type { Prisma, TeamStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
 import { notify } from "@/server/services/notifications";
@@ -275,6 +277,9 @@ export async function addTask(
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
   }
 
+  const limited = await enforceRateLimit(RATE_LIMITS.addTask, actorId, deps.now());
+  if (!limited.ok) return limited;
+
   const task = await db.task.create({
     data: { teamId, title, assigneeId, createdById: actorId, createdAt: deps.now() },
     select: { id: true },
@@ -343,6 +348,9 @@ export async function postUpdate(
 
   const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.postUpdate, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   const update = await db.progressUpdate.create({
     data: { teamId, authorId: actorId, body, createdAt: deps.now() },

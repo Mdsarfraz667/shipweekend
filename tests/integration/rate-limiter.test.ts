@@ -104,6 +104,7 @@ describe("enforceRateLimit", () => {
 
   it("user actions refuse and public doors stay open when the limiter is broken", () => {
     const refuse = Object.values(RATE_LIMITS).filter((rule) => rule.onError === "refuse").map((rule) => rule.name);
-    expect(refuse.sort()).toEqual([RATE_LIMITS.gateRecheck.name, RATE_LIMITS.joinRequest.name, RATE_LIMITS.postIdea.name].sort());
+    const { addTask, gateRecheck, joinRequest, postIdea, postUpdate } = RATE_LIMITS;
+    expect(refuse.sort()).toEqual([addTask, gateRecheck, joinRequest, postIdea, postUpdate].map((rule) => rule.name).sort());
   });
 });

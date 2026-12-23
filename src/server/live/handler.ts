@@ -1,10 +1,14 @@
 import "server-only";
 import { LIVE_CLIENT_TIMING, LIVE_STREAM_LIMITS, type LiveStreamLimits } from "@/config/live";
+import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
 import { recordIdSchema } from "@/lib/record-id";
 import { getTeamLiveVersion } from "@/server/queries/live";
+import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
+import type { RateLimiter } from "@/server/rate-limit/limiter";
+import { createMemoryRateLimiter } from "@/server/rate-limit/memory-limiter";
 import { createStreamLimiter, type StreamLimiter } from "./stream-limiter";
 import { createTeamLiveStream } from "./team-stream";
-import { liveViewerSlot } from "./viewer";
+import { liveViewerSlot, type LiveViewerSlot } from "./viewer";
 
 const LOG = "[live:team]";
 
@@ -13,6 +17,8 @@ export type LiveRouteContext = { params: Promise<{ id: string }> };
 export type TeamVersionHandlerOptions = {
   /** Injected in tests to count or fail checks. */
   loadVersion?: LoadVersion;
+  /** Injected in tests; the app has one per server process. */
+  rateLimiter?: RateLimiter;
 };
 
 export type TeamLiveHandlerOptions = TeamVersionHandlerOptions & {
@@ -35,6 +41,12 @@ const STREAM_HEADERS = {
 
 /** Open streams of this server process. Not shared between processes (D-029). */
 const processLimiter = createStreamLimiter();
+
+/** Requests per minute to both routes, also per process: a poll must not cost a write (D-030). */
+const processRateLimiter = createMemoryRateLimiter();
+
+const STREAM_RULES = { user: RATE_LIMITS.liveStreamUser, address: RATE_LIMITS.liveStreamAddress };
+const POLL_RULES = { user: RATE_LIMITS.livePollUser, address: RATE_LIMITS.livePollAddress };
 
 function errorAnswer(status: number, error: string, headers: Record<string, string> = {}): Response {
   return Response.json({ error }, { status, headers: { ...HEADERS_NO_STORE, ...headers } });
@@ -68,12 +80,21 @@ async function readVersion(teamId: string, loadVersion: LoadVersion): Promise<st
   }
 }
 
+/** Counts one request of the viewer. Returns the 429 answer when it is one too many. */
+async function refuseTooMany(
+  viewer: LiveViewerSlot,
+  rules: Record<LiveViewerSlot["kind"], RateLimitRule>,
+  rateLimiter: RateLimiter,
+): Promise<Response | null> {
+  const check = await enforceRateLimit(rules[viewer.kind], viewer.key, new Date(), rateLimiter);
+  return check.ok ? null : errorAnswer(429, "Too many requests.", retryAfterHeader(check));
+}
+
 /** Takes one of the viewer's slots and returns the function that frees it, or the 429 answer. */
-async function takeSlot(request: Request, limiter: StreamLimiter): Promise<(() => void) | Response> {
-  const slot = await liveViewerSlot(request);
+function takeSlot(viewer: LiveViewerSlot, limiter: StreamLimiter): (() => void) | Response {
   const retryAfter = String(Math.ceil(LIVE_CLIENT_TIMING.streamRetryMs / 1000));
   return (
-    limiter.acquire(slot.key, slot.max) ??
+    limiter.acquire(viewer.key, viewer.max) ??
     errorAnswer(429, "Too many live streams are open.", { "Retry-After": retryAfter })
   );
 }
@@ -85,18 +106,22 @@ async function takeSlot(request: Request, limiter: StreamLimiter): Promise<(() =
  * applies.
  */
 export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): LiveRouteHandler {
-  const { limits = LIVE_STREAM_LIMITS, loadVersion = getTeamLiveVersion, limiter = processLimiter } = options;
+  const { limits = LIVE_STREAM_LIMITS, loadVersion = getTeamLiveVersion } = options;
+  const { limiter = processLimiter, rateLimiter = processRateLimiter } = options;
 
   return async function GET(request, context) {
     const teamId = await readTeamId(context);
     if (teamId === null) return errorAnswer(404, "Team not found.");
+    // Both limits come before the query, so a client over them costs no database work.
+    const viewer = await liveViewerSlot(request);
+    const refused = await refuseTooMany(viewer, STREAM_RULES, rateLimiter);
+    if (refused) return refused;
     // Next.js answers HEAD through GET and never reads the body: no stream and no slot for it.
     if (request.method === "HEAD") {
       const version = await readVersion(teamId, loadVersion);
       return version instanceof Response ? version : new Response(null, { headers: STREAM_HEADERS });
     }
-    // The slot comes before the query, so a client over its cap costs no database work.
-    const release = await takeSlot(request, limiter);
+    const release = takeSlot(viewer, limiter);
     if (release instanceof Response) return release;
     try {
       const firstVersion = await readVersion(teamId, loadVersion);
@@ -125,11 +150,13 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): Liv
  * whose stream keeps being cut off or is over the cap.
  */
 export function createTeamVersionHandler(options: TeamVersionHandlerOptions = {}): LiveRouteHandler {
-  const { loadVersion = getTeamLiveVersion } = options;
+  const { loadVersion = getTeamLiveVersion, rateLimiter = processRateLimiter } = options;
 
-  return async function GET(_request, context) {
+  return async function GET(request, context) {
     const teamId = await readTeamId(context);
     if (teamId === null) return errorAnswer(404, "Team not found.");
+    const refused = await refuseTooMany(await liveViewerSlot(request), POLL_RULES, rateLimiter);
+    if (refused) return refused;
     const version = await readVersion(teamId, loadVersion);
     return version instanceof Response ? version : Response.json({ version }, { headers: HEADERS_NO_STORE });
   };

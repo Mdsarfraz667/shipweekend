@@ -316,8 +316,8 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   counts private repositories with `read:user` is unverified; most likely it does not.
 - **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
 - **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
-  gate re-check and the webhook. Team updates, tasks, profile saves, search and public
-  pages have none (see "Rate limits" below).
+  gate re-check, team updates, new tasks, the live routes and the webhook. Profile saves,
+  edits, search and public pages have none (see "Rate limits" below).
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
 - **Accessibility is checked by machine and keyboard only**: axe (WCAG 2.0/2.1 A and AA,
@@ -381,12 +381,17 @@ Security notes:
 | Post an idea | 10 an hour | user |
 | Request to join | 20 an hour | user |
 | Re-check the GitHub gate | 10 an hour, and 60 seconds apart | user |
+| Post a team update | 30 an hour | user |
+| Add a team task | 60 an hour | user |
 | GitHub webhook deliveries | 300 a minute | client address |
+| Open a live stream | 30 a minute (signed out: 150) | user (signed out: client address) |
+| Poll for live updates | 60 a minute (signed out: 300) | user (signed out: client address) |
 
 Forms show a message that says when to try again; routes answer 429 with `Retry-After`.
 Numbers: `src/config/rate-limits.ts`. Every limited entry point calls `enforceRateLimit`
 (`src/server/rate-limit/guard.ts`). Counters live in the `RateLimit` table, so the limits
-hold across several server instances.
+hold across several server instances. The two live limits are the exception: they are counted
+in memory in each server process, so that polling costs no database write.
 
 **Before going live:** put the app behind a proxy that sets or appends `X-Forwarded-For`,
 make sure it cannot be reached around that proxy, and set `TRUSTED_PROXY_HOPS`. Otherwise

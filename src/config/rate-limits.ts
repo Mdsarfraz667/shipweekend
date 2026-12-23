@@ -28,6 +28,19 @@ export const RATE_LIMITS = {
   /** Per address, high: GitHub does not send a refused delivery again by itself. */
   webhook: { name: "webhook", limit: 300, windowSeconds: MINUTE, onError: "allow", message: "Too many requests." },
 
+  // Live team page, counted in memory (createMemoryRateLimiter), so that a poll costs no
+  // database write. A page that polls asks 6 times a minute; one that streams opens 1.2.
+  livePollUser: { name: "live-poll-user", limit: 60, windowSeconds: MINUTE, onError: "allow", message: "Too many requests." },
+  livePollAddress: { name: "live-poll-address", limit: 300, windowSeconds: MINUTE, onError: "allow", message: "Too many requests." },
+  liveStreamUser: { name: "live-stream-user", limit: 30, windowSeconds: MINUTE, onError: "allow", message: "Too many requests." },
+  liveStreamAddress: {
+    name: "live-stream-address",
+    limit: 150,
+    windowSeconds: MINUTE,
+    onError: "allow",
+    message: "Too many requests.",
+  },
+
   // Per signed-in user.
   postIdea: {
     name: "post-idea",
@@ -51,7 +64,25 @@ export const RATE_LIMITS = {
     onError: "refuse",
     message: "You have re-checked your GitHub account many times.",
   },
+  postUpdate: {
+    name: "post-update",
+    limit: 30,
+    windowSeconds: HOUR,
+    onError: "refuse",
+    message: "You have posted a lot of updates in a short time.",
+  },
+  /** Higher than updates: a team may type in its whole plan at once. */
+  addTask: {
+    name: "add-task",
+    limit: 60,
+    windowSeconds: HOUR,
+    onError: "refuse",
+    message: "You have added a lot of tasks in a short time.",
+  },
 } as const satisfies Record<string, RateLimitRule>;
 
 /** Ended windows deleted each time a new window starts. More than one, so the table shrinks. */
 export const RATE_LIMIT_CLEANUP_BATCH = 20;
+
+/** Most keys the in-memory limiter holds; past it the oldest are forgotten, so memory stays bounded. */
+export const RATE_LIMIT_MEMORY_MAX_KEYS = 10_000;

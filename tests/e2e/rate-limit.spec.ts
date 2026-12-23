@@ -1,6 +1,6 @@
 import { expect, test } from "./db";
 import { SLOW, expectNoAxeViolations, expectNoHorizontalScroll, signInAs } from "./helpers";
-import { seedUser } from "./seed";
+import { seedTeam, seedUser, upcomingSaturday } from "./seed";
 
 // Rate limits as a person sees them (docs/DECISIONS.md D-030). Counting itself is tested
 // on real PostgreSQL in tests/integration/rate-limit*.test.ts.
@@ -34,6 +34,25 @@ test("posting too many ideas: the form says when to try again and keeps what was
   await expectNoAxeViolations(page);
   const { rows } = await db.query<{ n: string }>(`SELECT count(*) AS n FROM "Idea" WHERE "ownerId" = $1`, [user.id]);
   expect(Number(rows[0].n)).toBe(0);
+});
+
+test("posting too many team updates: the form says when to try again and keeps the text", async ({ page, db }) => {
+  const user = await seedUser(db, { prefix: "limit", gate: { status: "PASSED", mergedPrs: 42, contributions: 900 } });
+  const { teamId } = await seedTeam(db, { members: [user], status: "STARTED", weekendDate: upcomingSaturday() });
+  await db.query(
+    `INSERT INTO "RateLimit" ("key", "count", "expiresAt") VALUES ($1, 30, (now() AT TIME ZONE 'UTC') + interval '29 minutes 30 seconds')`,
+    [`post-update:${user.id}`],
+  );
+  await signInAs(page, user.username, "PASSED", { callbackUrl: `/teams/${teamId}`, timeout: SLOW.timeout });
+
+  const body = page.getByLabel("Post an update");
+  await body.fill("One update too many");
+  await page.getByRole("button", { name: "Post update" }).click();
+
+  const alert = page.getByRole("alert").filter({ hasText: "You have posted a lot of updates" });
+  await expect(alert).toHaveText(/Please try again in (28|29|30) minutes\.$/, SLOW);
+  await expect(body).toHaveValue("One update too many");
+  await expectNoAxeViolations(page);
 });
 
 test("Continue with GitHub still goes to GitHub", async ({ page }) => {

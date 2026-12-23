@@ -529,11 +529,11 @@ long responses left the page reconnecting forever.
   (over all teams), 20 per network address for signed-out viewers (the team page is public,
   so they get the stream too). A browser opens at most 6 connections to one HTTP/1.1 host,
   so 4 leaves room for normal requests; hidden tabs hold no stream. An address can be a whole
-  school or office, so its cap is higher. An IPv6 client can change its address inside its /64
-  network at will, so IPv6 is counted per /64. The user id comes from the encrypted session cookie
+  school or office, so its cap is higher. The user id comes from the encrypted session cookie
   in the request (`src/server/live/viewer.ts`), without a database read: it picks a counter
-  and gives no access. The address is the last one in `X-Forwarded-For`, the one the nearest
-  proxy added. Addresses are kept only while a stream is open and are not logged.
+  and gives no access. How the address is read, which proxies are trusted and why IPv6 counts
+  per /64 is in D-030: one helper (`src/lib/client-ip.ts`) serves every limit. The stream
+  counter keeps an address only while a stream is open; addresses are not logged.
 - **Over the cap: 429 with `Retry-After: 120`.** The page then polls and shows no error.
   The slot is taken before the version query, so a client looping over its cap costs no
   database work.
@@ -547,7 +547,7 @@ long responses left the page reconnecting forever.
   hosts that read it.
 - **Polling answer.** `GET /api/teams/[id]/live/version` returns `{ "version": "…" }`. Both
   routes use the same function for the access rule (the team exists; the page is public).
-  No team content, nothing writable. It is not capped.
+  No team content, nothing writable. How often one viewer may ask is limited in D-030.
 - **Client** (`LIVE_CLIENT_TIMING`). The page closes a broken stream itself, because
   `EventSource` retries without backoff and never gives up. After a stream that lived 20
   seconds or more it reconnects after 1 second. Failed streams (no answer, error answer, cut
@@ -579,19 +579,19 @@ dependency or a write per stream, for a soft limit); polling only (news after 10
 instead of 3); one route with a `?mode=` switch (a cached or misread parameter would change the
 content type; two addresses are clearer).
 
-Known limits: without a proxy that sets `X-Forwarded-For`, Next.js keeps a value the client
-wrote. The signed-out cap can then be avoided, and a client can write someone else's address
-and use up that address's 20 slots on purpose; those visitors poll instead. If a proxy in front
-adds its own address last, many visitors share one key and poll sooner. An IPv6 client with more
+Known limits: the signed-out cap depends on the trusted proxy setting (D-030). Without such a
+proxy a client can avoid the cap, or write someone else's address and use up that address's 20
+slots on purpose; those visitors poll instead. An IPv6 client with more
 than a /64 (some providers give a /56) still gets one cap per /64. A change made after the page was
 rendered but before the first version arrived is not seen until the next change; when streams fail from
 the start that gap is about 3 seconds, or 10 when a proxy holds the stream back. Not tested
 on a real host that cuts connections.
 
-## D-030 Rate limits: counters in PostgreSQL, a fixed window per key, the address from the proxy
+## D-030 Rate limits: a fixed window per key, in PostgreSQL, and in memory for the live page
 
-Sign-in, posting ideas, join requests, the gate re-check and the webhook are limited. The
-audit of every entry point is in `docs/notes/22-rate-limiting.md`.
+Sign-in, posting ideas, join requests, the gate re-check, team updates and tasks, the webhook
+and the live routes are limited. The audit of every entry point is in
+`docs/notes/22-rate-limiting.md`.
 
 - **Store: one PostgreSQL table** (`RateLimit`: key, count, expiresAt; migration
   `20261224010000_rate_limit`). It is the only shared store the app has, so the limits hold
@@ -606,12 +606,27 @@ audit of every entry point is in `docs/notes/22-rate-limiting.md`.
   ended windows are deleted through the `expiresAt` index with `SKIP LOCKED`. No scheduler.
 - **Numbers** (`src/config/rate-limits.ts`): sign-in start 60 and callback 60 per 10
   minutes per address, because an event's Wi-Fi can put many people behind one address;
-  ideas 10, join requests 20 and gate re-checks 10 per hour per user; webhook 300 per minute
-  per address.
+  ideas 10, join requests 20, gate re-checks 10, team updates 30 and tasks 60 per hour per
+  user (a team may type in its whole plan at once); webhook 300 per minute per address.
 - **Where.** Per-user limits are in the services: after the session check, so signed-out
   traffic cannot use up a user's budget; after validation, so typing mistakes cost nothing;
   and before the gate, which may call GitHub. The re-check keeps its cooldown. The cooldown
   reads and then writes, so parallel clicks can pass it; the new limit is atomic.
+  Team updates and tasks check membership first, so strangers are refused without a write.
+- **The live page counts in memory** (`createMemoryRateLimiter`, the same interface and
+  guard). Opening a stream: 30 per minute per user, 150 per address. Polling: 60 per minute
+  per user, 300 per address. Both are checked before the query and before a stream slot is
+  taken. A streaming page opens about 1.2 streams a minute and a polling page asks 6 times.
+  In PostgreSQL that would add 1.2 or 6 writes a minute for each open page, about 100 a
+  second for 1,000 polling pages. The check would then cost more than the one small read it
+  protects. In memory it adds no database work. The limits leave room for 8 polling windows
+  of one user and 40 pages behind one address, even at the fastest the client ever asks.
+  Memory is bounded: ended windows are dropped, and past 10,000 keys the oldest goes first.
+  **It does not protect** against load spread over instances: each process counts for itself,
+  so the real limit is multiplied by their number, and on a serverless host it may hardly
+  apply. A restart clears it. A client with more than 10,000 addresses can push others' counts
+  out. That is acceptable for a cheap read; the limits that guard writes and calls to GitHub
+  stay in PostgreSQL.
 - **Sign-in has two doors.** The forms call Auth.js inside the server action, and
   `/api/auth/*` calls it over HTTP. Both use the same rules, so going around the form does
   not help. The test sign-in has its own rule (3000 per 10 minutes). It is used only while
@@ -625,16 +640,17 @@ audit of every entry point is in `docs/notes/22-rate-limiting.md`.
   them was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes
   the app can only be reached through that proxy.** Next.js fills the header from the socket
   only when it is missing, so a client that connects directly can write any address.
-- **When the limiter fails** (database error; always logged): sign-in and the webhook stay
-  open. OAuth and the signature still protect them, and closing them would lock everybody
-  out or lose deliveries. Ideas, join requests and re-checks are refused with a general
-  message: they need the same database, and they write rows or call GitHub.
+- **When the limiter fails** (always logged): sign-in, the webhook and the live routes stay
+  open. OAuth and the signature still protect sign-in and the webhook, and closing them would
+  lock everybody out or lose deliveries. An open team page must keep updating. Ideas, join
+  requests, re-checks, updates and tasks are refused with a general message: they need the
+  same database, and they write rows or call GitHub.
 
-Rejected: counters in process memory (each instance counts alone and forgets on restart);
-Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does not run
+Rejected: counters in process memory for everything (each instance counts alone and forgets
+on restart); Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does not run
 for `/api`, does not know the user, and would add a query to every page); an environment flag
 to switch limits off for tests (it could be switched on in production).
 
-Known limits: every counted call costs one small database write, and calls with the same key
-wait for each other's row lock. A large flood must be stopped at the host or CDN. Addresses
+Known limits: except on the live routes, every counted call costs one small database write,
+and calls with the same key wait for each other's row lock. A large flood must be stopped at the host or CDN. Addresses
 are stored as plain text until a later call deletes the ended row.
