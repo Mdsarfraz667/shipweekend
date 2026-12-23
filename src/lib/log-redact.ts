@@ -16,13 +16,19 @@ const MAX_STACK_FRAMES = 15;
 const MIN_SECRET_LENGTH = 8;
 
 const SENSITIVE_KEY =
-  /cookie|authorization|token|secret|password|passwd|credential|session|signature|jwt|email|payload|body$|api[-_]?key|database_?url/i;
+  /cookie|authorization|^auth$|token|secret|password|passwd|pwd|credential|session|signature|jwt|email|payload|body$|(?:api|access)[-_]?key|database_?url/i;
 
 /** Environment variables whose exact value must never appear in a log line. */
 const SECRET_ENV_NAMES = [
   "DATABASE_URL",
   "TEST_DATABASE_URL",
+  "BACKUP_DATABASE_URL",
+  "RESTORE_DATABASE_URL",
   "AUTH_SECRET",
+  // Auth.js reads these while a secret is being rotated.
+  "AUTH_SECRET_1",
+  "AUTH_SECRET_2",
+  "AUTH_SECRET_3",
   "AUTH_GITHUB_SECRET",
   "GITHUB_WEBHOOK_SECRET",
 ] as const;
@@ -31,24 +37,45 @@ const SENSITIVE_VALUES: readonly RegExp[] = [
   // URLs with credentials, and any PostgreSQL URL (its host is private too).
   /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/@"'`]{1,500}@[^\s"'`]+/gi,
   /\bpostgres(?:ql)?:\/\/[^\s"'`]+/gi,
+  // The same, URL-encoded (a URL inside another URL's query string).
+  /\b[a-z][a-z0-9+.-]{0,30}%3A%2F%2F[^\s"'`&]{1,500}%40[^\s"'`&]+/gi,
+  /\bpostgres(?:ql)?%3A%2F%2F[^\s"'`&]+/gi,
   // GitHub tokens, Authorization values, JWTs (signed or encrypted), Auth.js cookies.
   /\b(?:gh[a-z]_|github_pat_)\w{16,}/g,
   /\b(?:Bearer\s+[\w.~+/=-]{8,}|Basic\s+[\w+/=-]{16,})/gi,
   /\beyJ[\w-]+\.[\w-]*\.[\w.-]+/g,
   /(?:__Secure-|__Host-)?authjs\.[\w.-]+=[^\s;]+/g,
-  // Webhook signatures and secrets in query strings.
+  // Webhook signatures, and secrets as name=value or JSON ("access_token": "…", also escaped).
   /\bsha(?:1|256)=[0-9a-f]+/gi,
-  /\b(?:access_token|refresh_token|id_token|client_secret|password|secret|token)=[^\s&"'`]+/gi,
+  /(?<![a-z])(?:access_token|refresh_token|id_token|client_secret|password|secret|token)\\?["']?\s{0,5}[:=]\s{0,5}(?:\\?"[^"\\]*\\?"|'[^']*'|[^\s&"'`,}]+)/gi,
   /\b(?:code|state)=[^\s&"'`]{10,}/gi,
   // Email addresses. The last label is letters only, so "next@16.5.3" in a stack stays.
-  /[\w.%+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24}\b/gi,
+  /[\w.%+-]{1,64}(?:@|%40)(?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24}\b/gi,
 ];
 
+/** The password inside a database URL, as written and decoded: drivers report it on its own. */
+function passwordsIn(url: string): string[] {
+  try {
+    const { password } = new URL(url);
+    // PostgreSQL's default for local databases is an ordinary word, not a secret.
+    return password === "" || password === "postgres" ? [] : [password, decodeURIComponent(password)];
+  } catch {
+    return [];
+  }
+}
+
+/** Longest first, so a whole URL is replaced before the password inside it. */
+function secretValues(): string[] {
+  return SECRET_ENV_NAMES.flatMap((name) => {
+    const value = process.env[name] ?? "";
+    return name.endsWith("DATABASE_URL") ? [value, ...passwordsIn(value)] : [value];
+  })
+    .filter((value) => value.length >= MIN_SECRET_LENGTH)
+    .toSorted((a, b) => b.length - a.length);
+}
+
 export function redactText(text: string): string {
-  const withoutEnv = SECRET_ENV_NAMES.reduce((current, name) => {
-    const secret = process.env[name];
-    return secret && secret.length >= MIN_SECRET_LENGTH ? current.split(secret).join(REDACTED) : current;
-  }, text.slice(0, MAX_SEARCHED));
+  const withoutEnv = secretValues().reduce((current, secret) => current.split(secret).join(REDACTED), text.slice(0, MAX_SEARCHED));
   const clean = SENSITIVE_VALUES.reduce((current, pattern) => current.replace(pattern, REDACTED), withoutEnv);
   return clean.length > MAX_STRING ? `${clean.slice(0, MAX_STRING)}…` : clean;
 }
@@ -59,8 +86,9 @@ const CODE_FRAME_LINE = /^\s*(?:→\s*)?\d+\s/;
 /** Prisma quotes the whole query, with its arguments, before the reason: keep the reason only. */
 function errorMessage(error: Error): string {
   if (!error.name.startsWith("PrismaClient")) return error.message;
-  const reason = error.message.trim().split(/\n\s*\n/).at(-1) ?? "";
-  return reason.split("\n").filter((line) => !CODE_FRAME_LINE.test(line)).join("\n");
+  const lines = (error.message.trim().split(/\n\s*\n/).at(-1) ?? "").split("\n").filter((line) => !CODE_FRAME_LINE.test(line));
+  // No blank line before the reason: the query is still in front of it, the reason is the last line.
+  return (/^\s*Invalid `/.test(lines[0] ?? "") ? lines.slice(-1) : lines).join("\n");
 }
 
 /** Frames only: the first lines of `stack` repeat the unfiltered message. */
@@ -74,7 +102,7 @@ function sanitiseError(error: Error, seen: readonly object[]): Record<string, un
   const code = "code" in error && (typeof error.code === "string" || typeof error.code === "number") ? error.code : undefined;
   const stack = stackFrames(error);
   return {
-    name: error.name,
+    name: redactText(error.name),
     message: redactText(errorMessage(error)),
     ...(code === undefined ? {} : { code: typeof code === "string" ? redactText(code) : code }),
     ...(stack ? { stack: redactText(stack) } : {}),
@@ -97,7 +125,7 @@ function sanitiseObject(value: object, seen: readonly object[]): unknown {
   // Request, Headers, Map, Prisma rows with a class…: say what it was, never what it held.
   if (!isPlainObject(value)) return `[${value.constructor?.name ?? "object"}]`;
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, SENSITIVE_KEY.test(key) ? REDACTED : sanitise(item, path)]),
+    Object.entries(value).map(([key, item]) => [redactText(key), SENSITIVE_KEY.test(key) ? REDACTED : sanitise(item, path)]),
   );
 }
 

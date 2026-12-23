@@ -86,6 +86,12 @@ describe("JSON lines in production", () => {
     expect(written[0].line).toContain("Argument `x` is missing.");
   });
 
+  it("keeps only the reason when Prisma leaves no blank line before it", () => {
+    const message = 'Invalid `create()` invocation:\n{ data: { bio: "private words" } }\nArgument `x` is missing.';
+    createLogger("ideas").error("failed", { error: Object.assign(new Error(message), { name: "PrismaClientValidationError" }) });
+    expect(lastJson().fields.error).toMatchObject({ message: "Argument `x` is missing." });
+  });
+
   it("drops the source excerpt Prisma prints in development", () => {
     const message = "\nInvalid `count()` invocation in\n/app/x.js:12:3\n\n  11 const a = 1;\n→ 12 await db.idea.count(\nDatabase `x` does not exist";
     createLogger("home").error("failed", { error: Object.assign(new Error(message), { name: "PrismaClientKnownRequestError" }) });
@@ -100,7 +106,11 @@ describe("JSON lines in production", () => {
     expect(() => log.info("odd", { value: circular })).not.toThrow();
     expect(lastJson().fields.value).toEqual({ n: "5", at: "1970-01-01T00:00:00.000Z", fn: "[function]", headers: "[Headers]", self: "[circular]" });
     expect(() => log.info("hostile", { hostile })).not.toThrow();
-    expect(written).toHaveLength(2);
+    const topLevel = { get boom(): string { throw new Error("no"); } };
+    expect(() => createLogger("test", { requestId: "r-1" }).info("hostile", topLevel)).not.toThrow();
+    expect(lastJson().fields).toMatchObject({ requestId: "r-1" });
+    expect(() => createLogger("test", topLevel).info("hostile context")).not.toThrow();
+    expect(written).toHaveLength(4);
   });
 
   it("logs a thrown value that is not an Error, and the same object twice", () => {
@@ -115,7 +125,7 @@ describe("redaction", () => {
 
   it.each([
     "cookie", "Set-Cookie", "authorization", "access_token", "refreshToken", "clientSecret", "password",
-    "session", "x-hub-signature-256", "body", "rawBody", "payload", "email", "apiKey", "DATABASE_URL",
+    "session", "x-hub-signature-256", "body", "rawBody", "payload", "email", "apiKey", "DATABASE_URL", "pwd", "accessKey", "auth",
   ])("hides the value of the field %s at any depth", (key) => {
     createLogger("test").info("x", { [key]: "hush-1", deep: [{ [key]: { inner: "hush-2" } }] });
     expect(written[0].line).not.toContain("hush");
@@ -123,7 +133,7 @@ describe("redaction", () => {
   });
 
   it("keeps ordinary identifiers", () => {
-    const fields = { requestId: "r", userId: "u", teamId: "t", deliveryId: "d", reason: "invalid-signature", code: "P2002" };
+    const fields = { requestId: "r", userId: "u", teamId: "t", deliveryId: "d", reason: "invalid-signature", code: "P2002", author: "a" };
     createLogger("test").info("x", fields);
     expect(lastJson().fields).toEqual(fields);
   });
@@ -138,18 +148,36 @@ describe("redaction", () => {
     ["an encrypted session token", "eyJhbGciOiJkaXIifQ..aXZpdml2.Y2lwaGVy.dGFn"],
     ["a session cookie", "__Secure-authjs.session-token=opaque-value"],
     ["a webhook signature", `sha256=${"ab".repeat(32)}`],
+    ["a token in JSON", '"access_token":"opaque words"'],
+    ["a secret in spaced JSON", '"client_secret": "opaque"'],
+    ["a token in escaped JSON", '\\"refresh_token\\":\\"opaque\\"'],
+    ["a URL-encoded email", "ana%40example.com"],
+    ["a URL-encoded connection string", "postgresql%3A%2F%2Fapp%3Apw%40db.internal%3A5432%2Fprod"],
     ["an OAuth code in a URL", "code=0123456789abcdef"],
   ])("hides %s inside the message, a field and an error", (_name, value) => {
     createLogger("test").error(`saw ${value} here`, { note: `n ${value} n`, error: new Error(`e ${value} e`) });
     expect(written[0].line).not.toContain(value);
-    expect(written[0].line).toContain("saw [redacted]");
+    expect(written[0].line).not.toMatch(/opaque|db\.internal/);
+    expect(written[0].line).toMatch(/saw \W{0,4}\[redacted\]/);
   });
 
   it("hides the exact value of every secret environment variable", () => {
     vi.stubEnv("AUTH_SECRET", "plain looking words");
     vi.stubEnv("GITHUB_WEBHOOK_SECRET", "another-plain-value");
-    createLogger("test").error("got plain looking words", { error: new Error("and another-plain-value") });
-    expect(written[0].line).not.toMatch(/plain looking words|another-plain-value/);
+    vi.stubEnv("AUTH_SECRET_2", "previous plain words");
+    createLogger("test").error("got plain looking words", { error: new Error("and another-plain-value, previous plain words") });
+    expect(written[0].line).not.toMatch(/plain looking words|another-plain-value|previous plain words/);
+  });
+
+  it("hides the database password on its own, as written and decoded", () => {
+    vi.stubEnv("DATABASE_URL", "postgresql://app:swordfish%21s@db.internal/prod");
+    createLogger("test").error("tried swordfish!s and swordfish%21s");
+    expect(lastJson().message).toBe("tried [redacted] and [redacted]");
+  });
+
+  it("searches error names and field names too", () => {
+    createLogger("test").error("x", { "ana@example.com": 1, error: Object.assign(new Error("m"), { name: "for ben@example.com" }) });
+    expect(written[0].line).not.toContain("example.com");
   });
 
   it("cuts very long strings", () => {
@@ -159,6 +187,13 @@ describe("redaction", () => {
 });
 
 describe("readable format in development", () => {
+  it("escapes control characters in the message, scope and field names", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    createLogger("a\nb").info("one\ntwo\u001b[31m", { "k\nx": "v\u009b" });
+    expect(written[0].line).not.toMatch(/[\p{Cc}]/u);
+    expect(written[0].line).toContain("one\\u000atwo\\u001b[31m");
+  });
+
   it("writes time, level, scope, message and fields, then the stack", () => {
     vi.stubEnv("NODE_ENV", "development");
     createLogger("gate").error("check failed", { userId: "u1", token: "hush", error: new Error("boom") });

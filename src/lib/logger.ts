@@ -34,10 +34,16 @@ function readableValue(value: unknown): string {
   return JSON.stringify(`${value.name}${value.code === undefined ? "" : ` ${value.code}`}: ${value.message}`);
 }
 
+/** Control characters (newlines, terminal escapes) become visible text, so one call stays one line. */
+function visible(text: string): string {
+  return text.replace(/[\p{Cc}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 function readable({ time, level, scope, message, fields }: Entry): string {
   const pairs = Object.entries(fields).map(([key, value]) => ` ${key}=${readableValue(value)}`);
-  const stacks = Object.values(fields).flatMap((value) => (isErrorView(value) ? [`\n${value.stack}`] : []));
-  return `${time.slice(11, 23)} ${level.toUpperCase()} [${scope}] ${message}${pairs.join("")}${stacks.join("")}`;
+  const stacks = Object.values(fields).flatMap((value) => (isErrorView(value) ? (value.stack ?? "").split("\n").map((line) => `\n${visible(line)}`) : []));
+  const line = `${time.slice(11, 23)} ${level.toUpperCase()} [${scope}] ${message}${pairs.join("")}`;
+  return `${visible(line)}${stacks.join("")}`;
 }
 
 function sanitiseFields(fields: LogFields): Record<string, unknown> {
@@ -49,20 +55,21 @@ function sanitiseFields(fields: LogFields): Record<string, unknown> {
   }
 }
 
-function write(level: LogLevel, scope: string, message: string, fields: LogFields): void {
+function write(level: LogLevel, scope: string, message: string, context: LogFields, fields: LogFields): void {
   if (LEVELS.indexOf(level) < LEVELS.indexOf(threshold())) return;
   const entry: Entry = {
     time: new Date().toISOString(),
     level,
     scope,
     message: String(sanitise(message)),
-    fields: sanitiseFields(fields),
+    // Each part on its own: a hostile field must not cost the request id. Nothing is read before this.
+    fields: { ...sanitiseFields(context), ...sanitiseFields(fields) },
   };
   console[level](process.env.NODE_ENV === "production" ? JSON.stringify(entry) : readable(entry));
 }
 
 /** `context` (for example a request id) is added to every line of this logger. */
 export function createLogger(scope: string, context: LogFields = {}): Logger {
-  const at = (level: LogLevel): Write => (message, fields = {}) => write(level, scope, message, { ...context, ...fields });
+  const at = (level: LogLevel): Write => (message, fields = {}) => write(level, scope, message, context, fields);
   return { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") };
 }
