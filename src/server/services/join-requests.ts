@@ -59,21 +59,14 @@ const requestIdSchema = idSchema("Missing request.");
 export type RequestToJoinData = { requestId: string; ideaId: string };
 
 /**
- * A gate-passing developer asks to join an idea's team for one open role.
- * Re-requesting after a decline is not allowed: one row per (idea, user), ever.
+ * The rules read before the lock, with the most helpful message for each refusal. Returns the
+ * team to lock; createRequestUnderLock re-checks whatever can change in between.
  */
-export async function requestToJoin(
+async function checkCanRequest(
   actorId: string,
-  input: unknown,
-  deps: Deps,
-): Promise<Result<RequestToJoinData>> {
-  const parsed = requestToJoinSchema.safeParse(input);
-  if (!parsed.success) return fromZodError(parsed.error);
-  const { ideaId, roleSlotId, message } = parsed.data;
-
-  const gate = await requireEligibleDeveloper(actorId, deps);
-  if (!gate.ok) return gate;
-
+  ideaId: string,
+  roleSlotId: string,
+): Promise<Result<{ teamId: string }>> {
   const idea = await db.idea.findUnique({
     where: { id: ideaId },
     select: {
@@ -113,11 +106,33 @@ export async function requestToJoin(
   if (Math.max(team.memberCount, team._count.members) >= JOIN_LIMITS.maxTeamSize) {
     return err("RULE_VIOLATION", MESSAGES.teamFull);
   }
+  return ok({ teamId: team.id });
+}
+
+/**
+ * A gate-passing developer asks to join an idea's team for one open role.
+ * Re-requesting after a decline is not allowed: one row per (idea, user), ever.
+ */
+export async function requestToJoin(
+  actorId: string,
+  input: unknown,
+  deps: Deps,
+): Promise<Result<RequestToJoinData>> {
+  const parsed = requestToJoinSchema.safeParse(input);
+  if (!parsed.success) return fromZodError(parsed.error);
+  const { ideaId, roleSlotId, message } = parsed.data;
+
+  const gate = await requireEligibleDeveloper(actorId, deps);
+  if (!gate.ok) return gate;
+
+  const allowed = await checkCanRequest(actorId, ideaId, roleSlotId);
+  if (!allowed.ok) return allowed;
+  const { teamId } = allowed.data;
 
   try {
     return await withRequestEmails(deps, (emails) =>
       db.$transaction(
-        (tx) => createRequestUnderLock(tx, { teamId: team.id, ideaId, roleSlotId, actorId, message, now: deps.now(), emails }),
+        (tx) => createRequestUnderLock(tx, { teamId, ideaId, roleSlotId, actorId, message, now: deps.now(), emails }),
         TEAM_LOCK_TX_OPTIONS,
       ),
     );
@@ -126,6 +141,16 @@ export async function requestToJoin(
   }
 }
 
+type NewRequest = {
+  teamId: string;
+  ideaId: string;
+  roleSlotId: string;
+  actorId: string;
+  message: string | null;
+  now: Date;
+  emails: RequestEmailQueue;
+};
+
 /**
  * Re-checks the rules a concurrent close / start / edit / accept can change, under the Team
  * row lock those all take, then inserts. Without the lock a close or start committing between
@@ -133,15 +158,7 @@ export async function requestToJoin(
  */
 async function createRequestUnderLock(
   tx: Prisma.TransactionClient,
-  args: {
-    teamId: string;
-    ideaId: string;
-    roleSlotId: string;
-    actorId: string;
-    message: string | null;
-    now: Date;
-    emails: RequestEmailQueue;
-  },
+  args: NewRequest,
 ): Promise<Result<RequestToJoinData>> {
   const { teamId, ideaId, roleSlotId, actorId, message, now, emails } = args;
   const team = await lockTeam(tx, teamId);
@@ -294,6 +311,51 @@ function acceptRefusal(
   return null;
 }
 
+/** Why there is no place for this requester: team full, role filled or already a member; null when there is one. */
+async function seatRefusal(
+  tx: Tx,
+  team: LockedTeam,
+  request: LockedRequest,
+  teamId: string,
+): Promise<Result<never> | null> {
+  // Count real rows as well as the counter, so a drifted counter can never let a 5th member in.
+  const memberRows = await tx.teamMember.count({ where: { teamId } });
+  if (Math.max(memberRows, team.memberCount) >= JOIN_LIMITS.maxTeamSize) {
+    return err("RULE_VIOLATION", MESSAGES.teamFull);
+  }
+  if (request.roleSlot.member) return err("CONFLICT", MESSAGES.slotFilled);
+  const alreadyMember = await tx.teamMember.findUnique({
+    where: { teamId_userId: { teamId, userId: request.userId } },
+    select: { id: true },
+  });
+  if (alreadyMember) return err("CONFLICT", "This developer is already on the team.");
+  return null;
+}
+
+/** Adds the member, counts them and marks the request ACCEPTED. */
+async function seatMember(
+  tx: Tx,
+  request: LockedRequest,
+  { teamId, now }: { teamId: string; now: Date },
+): Promise<{ memberId: string; memberCount: number }> {
+  // Writes. A constraint violation here throws, Prisma rolls back, and the caller translates it.
+  const member = await tx.teamMember.create({
+    data: { teamId, userId: request.userId, roleSlotId: request.roleSlotId, joinedAt: now },
+    select: { id: true },
+  });
+  const updated = await tx.team.update({
+    where: { id: teamId },
+    data: { memberCount: { increment: 1 } },
+    select: { memberCount: true },
+  });
+  const marked = await tx.joinRequest.updateMany({
+    where: { id: request.id, status: "PENDING" },
+    data: { status: "ACCEPTED", decidedAt: now },
+  });
+  if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
+  return { memberId: member.id, memberCount: updated.memberCount };
+}
+
 async function acceptUnderLock(
   tx: Tx,
   args: { actorId: string; requestId: string; teamId: string; now: Date; emails: RequestEmailQueue },
@@ -308,35 +370,11 @@ async function acceptUnderLock(
   const refusal = acceptRefusal(team, request, { actorId, now });
   if (refusal) return refusal;
 
-  // Count real rows as well as the counter, so a drifted counter can never let a 5th member in.
-  const memberRows = await tx.teamMember.count({ where: { teamId } });
-  if (Math.max(memberRows, team.memberCount) >= JOIN_LIMITS.maxTeamSize) {
-    return err("RULE_VIOLATION", MESSAGES.teamFull);
-  }
-  if (request.roleSlot.member) return err("CONFLICT", MESSAGES.slotFilled);
-  const alreadyMember = await tx.teamMember.findUnique({
-    where: { teamId_userId: { teamId, userId: request.userId } },
-    select: { id: true },
-  });
-  if (alreadyMember) return err("CONFLICT", "This developer is already on the team.");
+  const noSeat = await seatRefusal(tx, team, request, teamId);
+  if (noSeat) return noSeat;
 
-  // Writes. A constraint violation here throws, Prisma rolls back, and the caller translates it.
-  const member = await tx.teamMember.create({
-    data: { teamId, userId: request.userId, roleSlotId: request.roleSlotId, joinedAt: now },
-    select: { id: true },
-  });
-  const updated = await tx.team.update({
-    where: { id: teamId },
-    data: { memberCount: { increment: 1 } },
-    select: { memberCount: true },
-  });
-  const marked = await tx.joinRequest.updateMany({
-    where: { id: requestId, status: "PENDING" },
-    data: { status: "ACCEPTED", decidedAt: now },
-  });
-  if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
-
-  const teamFull = updated.memberCount >= JOIN_LIMITS.maxTeamSize;
+  const { memberId, memberCount } = await seatMember(tx, request, { teamId, now });
+  const teamFull = memberCount >= JOIN_LIMITS.maxTeamSize;
   await declinePendingRequests(
     tx,
     {
@@ -357,8 +395,8 @@ async function acceptUnderLock(
     requestId,
     ideaId: request.ideaId,
     teamId,
-    memberId: member.id,
-    memberCount: updated.memberCount,
+    memberId,
+    memberCount,
     teamFull,
   });
 }
