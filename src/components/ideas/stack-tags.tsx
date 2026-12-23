@@ -7,7 +7,7 @@ export function StackTags({ stack, label = "Stack" }: { stack: string[]; label?:
     <ul aria-label={label} className="flex flex-wrap gap-1.5">
       {stack.map((tag) => (
         <li key={tag}>
-          <Badge tone="accent">{tag}</Badge>
+          <Badge tone="accent" className="[overflow-wrap:anywhere]">{tag}</Badge>
         </li>
       ))}
     </ul>

@@ -19,9 +19,9 @@ export function RoleSlotList({ slots, acceptingRequests }: { slots: RoleSlotView
         const who = user?.name ?? user?.username ?? "A member";
         return (
           <li key={slot.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-            <span className="font-semibold">{slot.name}</span>
+            <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{slot.name}</span>
             {slot.member ? (
-              <span className="flex flex-wrap items-center gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                 <Badge tone="neutral">Filled</Badge>
                 {user?.username ? <Link href={`/u/${encodeURIComponent(user.username)}`}>{who}</Link> : <span>{who}</span>}
               </span>

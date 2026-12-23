@@ -55,10 +55,10 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
             </p>
           ) : null}
         </div>
-        <h1 id="idea-title" className="text-2xl sm:text-3xl">
+        <h1 id="idea-title" className="text-2xl [overflow-wrap:anywhere] sm:text-3xl">
           {idea.title}
         </h1>
-        <p>
+        <p className="[overflow-wrap:anywhere]">
           Posted by{" "}
           {idea.owner.username ? (
             <Link href={`/u/${encodeURIComponent(idea.owner.username)}`}>{ownerName}</Link>
@@ -72,7 +72,7 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
         <h2 id="problem-title" className="text-lg">
           The problem
         </h2>
-        <p className="whitespace-pre-line">{idea.problem}</p>
+        <p className="whitespace-pre-line [overflow-wrap:anywhere]">{idea.problem}</p>
       </section>
 
       <section aria-labelledby="stack-title" className="space-y-2">

@@ -46,7 +46,7 @@ export function TeamHeader({ idea, team }: TeamHeaderProps) {
         <ul aria-label="Stack" className="flex flex-wrap gap-2">
           {idea.stack.map((item) => (
             <li key={item}>
-              <Badge>{item}</Badge>
+              <Badge className="[overflow-wrap:anywhere]">{item}</Badge>
             </li>
           ))}
         </ul>

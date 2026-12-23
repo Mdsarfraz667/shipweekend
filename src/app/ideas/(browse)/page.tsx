@@ -71,7 +71,7 @@ export default async function IdeasPage({ searchParams }: PageProps<"/ideas">) {
 
       <IdeasFilterForm key={ideasHref(filters)} filters={filters} />
 
-      <p role="status" className="font-semibold" data-testid="ideas-count">
+      <p role="status" className="font-semibold [overflow-wrap:anywhere]" data-testid="ideas-count">
         {countText}
         {result.totalPages > 1 ? ` · page ${result.page} of ${result.totalPages}` : null}
       </p>

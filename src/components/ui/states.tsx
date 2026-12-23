@@ -14,7 +14,7 @@ export function EmptyState({ title, headingLevel = 2, description, action, class
   const Heading = `h${headingLevel}` as const;
   return (
     <div className={cn("rounded-lg border-2 border-dashed border-line px-6 py-12 text-center", className)}>
-      <Heading className="text-lg font-bold">{title}</Heading>
+      <Heading className="text-lg font-bold [overflow-wrap:anywhere]">{title}</Heading>
       {description ? <p className="mx-auto mt-2 max-w-prose text-ink-muted">{description}</p> : null}
       {action ? <div className="mt-6 flex justify-center">{action}</div> : null}
     </div>
