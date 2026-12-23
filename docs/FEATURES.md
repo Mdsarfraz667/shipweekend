@@ -304,6 +304,7 @@ page already shows.
 **Outcome.** Built on `feat/17-live-team`: `GET /api/teams/[id]/live` (SSE, version only), one snapshot query in `src/server/queries/live.ts`, the "Live" line on the team page (D-025). No schema change, no new dependency.
 One small difference from the design: the chat link's text is not part of the version input; a change to it is seen through `Team.updatedAt`, so the private link never enters the hash. Tested with unit, PostgreSQL integration and Playwright (desktop + phone, two browsers) tests on the local dev server only; not measured under real load or behind a real proxy. Not merged or tagged yet.
 Merged as 753b23e, tagged `v1.6-live-team`. No schema change, no new dependency.
+Later: streams end after 50 seconds, are capped per viewer, and the page polls when they fail (D-029).
 
 ## F-18 A weekend that has passed (tag `v1.7-missed-weekend`)
 
