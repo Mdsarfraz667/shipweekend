@@ -124,9 +124,8 @@ decline, edit and close for one team run one after another and each re-reads und
   tests/integration/teams-start-lock.test.ts (both queue orders behind a held lock, and 20
   concurrent start+accept iterations).
 - `updateIdea` / `closeIdea` (src/server/services/ideas.ts, `loadForOwnerChange`):
-  `SELECT id FROM "Team" WHERE "ideaId" = … FOR UPDATE` before checking owner, OPEN and
-  FORMING. Unlike `lockTeam`, this does not set `lock_timeout` and uses Prisma's default
-  transaction settings.
+  the Team row lock before checking owner, OPEN and FORMING. Since D-028 this is the same
+  `lockTeam` helper, with the same lock timeout and transaction settings.
 Note: docs/notes/06-join.md still lists "closeIdea does not take the team lock" as a known
 residual; the code on main does take it, so that residual no longer applies.
 Rejected: start as a bare conditional update (the data was already safe because accept
@@ -447,3 +446,31 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-028 Every service that writes to a team or its idea uses the same lock timeout
+`closeIdea` locked the Team row with its own SQL and no `lock_timeout`, so behind a stuck
+transaction it waited until that transaction ended. It now goes through `lockTeam` with
+`TEAM_LOCK_TX_OPTIONS`, like accept and `startTeam`: after 5 seconds (`JOIN_TX.lockTimeoutMs`)
+it returns `CONFLICT` "Someone else is updating this team right now. Please try again.",
+nothing is changed, and the existing close form shows that message.
+
+- **Same gap, same fix.** `updateIdea` (it shares `loadForOwnerChange` with close),
+  `submitDemo` (its own `FOR UPDATE`) and `updateTeamSettings` (a bare `UPDATE "Team"`,
+  which waits for the same row lock) had no timeout either. All three now use the helper.
+  `rescheduleIdea`, `requestToJoin`, `declineRequest`, accept and start already did.
+- **Lock order** is Team row, then Idea, then child rows, in every service. `lockTeam` sets
+  the timeout for the whole transaction, so a wait on the Idea row ends the same way.
+- **One side effect.** Constraint errors and `JoinAbort` in these four services are now
+  translated by `translateOrThrow` too, instead of reaching the caller as a thrown error.
+
+Evidence: tests/integration/team-lock-timeout.test.ts holds the row from a second connection
+for longer than the timeout, then repeats the call once the row is free.
+
+Rejected: setting `lock_timeout` on the database role or the connection (one setting for
+everything, but migrations and the seed would get it too, and it is not visible in the
+code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
+save one indexed read).
+
+Known limits: inserts that point to a team (tasks, progress updates, participation
+confirmations, webhook events) take a key-share lock on the Team row through the foreign
+key. They also wait while the row is locked, and they have no lock timeout.
