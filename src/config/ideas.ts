@@ -33,3 +33,9 @@ export const FILTER_VALUE_MAX = 100;
 
 /** Number of upcoming Saturdays offered in the weekend picker. */
 export const WEEKEND_CHOICES = 26;
+
+/** Browse search (`q`, F-15): longer input is cut to this many characters, not rejected. */
+export const SEARCH_MAX_LENGTH = 80;
+
+/** Browse search: only the first this-many words are used; the rest are ignored. */
+export const SEARCH_MAX_WORDS = 5;
