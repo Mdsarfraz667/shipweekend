@@ -1,12 +1,14 @@
 import "server-only";
 import { JOIN_TX } from "@/config/join";
 import { Prisma } from "@/generated/prisma/client";
+import { createLogger } from "@/lib/logger";
 import { err, type AppError, type Result } from "@/server/result";
 
 /*
  * The Team row lock and the translation of expected database failures, shared by every
  * service that writes to a team or its idea: join requests, startTeam, updateTeamSettings,
- * updateIdea, closeIdea, rescheduleIdea, submitDemo (D-013, D-028). Lock order: Team row
+ * updateIdea, closeIdea, rescheduleIdea, submitDemo (D-013, D-028). Inserts that only point
+ * to a team (tasks, updates, confirmations, webhook events) use the translation alone. Lock order: Team row
  * first, then Idea, then child rows.
  */
 
@@ -40,21 +42,49 @@ export const MESSAGES = {
   gone: "That idea or role no longer exists.",
 } as const;
 
-/** The SQLSTATE the pg driver adapter attaches to Prisma errors (meta.driverAdapterError.cause.originalCode). */
+const log = createLogger("db");
+
+type DriverCause = { originalCode?: unknown; constraint?: { index?: unknown; fields?: unknown } };
+
+/** What the pg driver adapter attaches to Prisma errors (meta.driverAdapterError.cause). */
+function driverCause(error: Prisma.PrismaClientKnownRequestError): DriverCause | undefined {
+  return (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)?.driverAdapterError?.cause;
+}
+
 function sqlState(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined;
-  const code = meta?.driverAdapterError?.cause?.originalCode;
+  const code = driverCause(error)?.originalCode;
   return typeof code === "string" ? code : undefined;
 }
 
 /**
- * Turns an expected database failure into a typed Result. Returns null for anything
+ * The user sees "try again" or "just filled"; the operator needs to see that the database
+ * said no, above all when the pool is exhausted. Codes and the constraint (or its columns)
+ * only: the message can quote row values.
+ */
+function logTranslated(error: Prisma.PrismaClientKnownRequestError, result: Result<never>): void {
+  const constraint = driverCause(error)?.constraint;
+  log.warn("database error answered with a typed result", {
+    prismaCode: error.code,
+    sqlState: sqlState(error),
+    constraint: constraint?.index ?? constraint?.fields,
+    answer: result.ok ? undefined : result.error.code,
+  });
+}
+
+/**
+ * Turns an expected database failure into a typed Result and logs it (not a JoinAbort,
+ * which is a business answer). Returns null for anything
  * unexpected, which the caller re-throws (a real bug must not be hidden as a conflict).
  */
 export function translateJoinDbError(error: unknown): Result<never> | null {
   if (error instanceof JoinAbort) return { ok: false, error: error.appError };
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
+  const translated = translateKnownError(error);
+  if (translated) logTranslated(error, translated);
+  return translated;
+}
 
+function translateKnownError(error: Prisma.PrismaClientKnownRequestError): Result<never> | null {
   const state = sqlState(error);
   if (state === PG.uniqueViolation || error.code === PRISMA.uniqueViolation) {
     const target = JSON.stringify(error.meta ?? {});

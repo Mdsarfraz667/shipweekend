@@ -1,5 +1,5 @@
 import "server-only";
-import { HEALTH_CHECK_STALE_MS, HEALTH_CHECK_TIMEOUT_MS } from "@/config/health";
+import { HEALTH_CHECK_TIMEOUT_MS, HEALTH_LOG_INTERVAL_MS } from "@/config/health";
 import { createLogger } from "@/lib/logger";
 import { requestIdOf } from "@/lib/request-id";
 import { db } from "@/server/db";
@@ -8,14 +8,14 @@ export type HealthHandlerOptions = {
   /** Injected in tests to force a failure or a hang. */
   checkDatabase?: () => Promise<unknown>;
   timeoutMs?: number;
-  staleMs?: number;
+  logIntervalMs?: number;
 };
 
 const HEADERS_NO_STORE = { "Cache-Control": "no-store" } as const;
 
 const selectOne = (): Promise<unknown> => db.$queryRaw`SELECT 1`;
 
-/** No stack: during an outage this is logged once per probe. */
+/** No stack: the query is always the same one. */
 function describe(error: unknown): { reason: string; code?: unknown } {
   if (!(error instanceof Error)) return { reason: "unknown" };
   return { reason: error.message.trim(), code: "code" in error ? error.code : undefined };
@@ -34,18 +34,42 @@ async function withTimeout(work: Promise<unknown>, ms: number): Promise<void> {
   }
 }
 
-/** Joins a query that is still running (until it is stale) instead of starting another. */
-function shareRunning(check: () => Promise<unknown>, staleMs: number): () => Promise<unknown> {
-  let running: { work: Promise<unknown>; startedAt: number } | null = null;
+/**
+ * Joins the query that is still running instead of starting another, so all probes together
+ * never hold more than one pooled connection. It always ends: DB_TIMEOUTS bounds the wait for
+ * a connection and the query itself, also when the server stops answering.
+ */
+function shareRunning(check: () => Promise<unknown>): () => Promise<unknown> {
+  let running: Promise<unknown> | null = null;
   return () => {
-    if (running && Date.now() - running.startedAt < staleMs) return running.work;
-    const current = { work: Promise.resolve().then(check), startedAt: Date.now() };
+    if (running) return running;
+    const current = Promise.resolve().then(check);
     running = current;
     const clear = () => {
-      if (running === current) running = null;
+      running = null;
     };
-    current.work.then(clear, clear);
-    return current.work;
+    current.then(clear, clear);
+    return current;
+  };
+}
+
+/** Logs ok → failing, failing → ok, and at most one line per interval in between. */
+function createChangeLog(intervalMs: number) {
+  let failing = false;
+  let loggedAt = 0;
+  return {
+    ok(request: Request): void {
+      if (!failing) return;
+      failing = false;
+      createLogger("health", { requestId: requestIdOf(request) }).info("database check recovered");
+    },
+    failed(request: Request, error: unknown): void {
+      if (failing && Date.now() - loggedAt < intervalMs) return;
+      const message = failing ? "database check still failing" : "database check failed";
+      failing = true;
+      loggedAt = Date.now();
+      createLogger("health", { requestId: requestIdOf(request) }).warn(message, describe(error));
+    },
   };
 }
 
@@ -55,15 +79,17 @@ function shareRunning(check: () => Promise<unknown>, staleMs: number): () => Pro
  */
 export function createHealthHandler(options: HealthHandlerOptions = {}) {
   const timeoutMs = options.timeoutMs ?? HEALTH_CHECK_TIMEOUT_MS;
-  const check = shareRunning(options.checkDatabase ?? selectOne, options.staleMs ?? HEALTH_CHECK_STALE_MS);
+  const check = shareRunning(options.checkDatabase ?? selectOne);
+  const changes = createChangeLog(options.logIntervalMs ?? HEALTH_LOG_INTERVAL_MS);
 
   return async function GET(request: Request): Promise<Response> {
     let healthy = true;
     try {
       await withTimeout(check(), timeoutMs);
+      changes.ok(request);
     } catch (error) {
       healthy = false;
-      createLogger("health", { requestId: requestIdOf(request) }).warn("database check failed", describe(error));
+      changes.failed(request, error);
     }
     return Response.json(
       {

@@ -51,15 +51,34 @@ describe("GET /health", () => {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
-  it("runs one query for simultaneous and hanging probes, and a new one once the old is stale", async () => {
-    const checkDatabase = vi.fn(never);
-    const handler = createHealthHandler({ checkDatabase, timeoutMs: 20, staleMs: 200 });
+  it("never has more than one query running, however many probes hang", async () => {
+    let settle = () => {};
+    const checkDatabase = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
+    const handler = createHealthHandler({ checkDatabase, timeoutMs: 20 });
     await Promise.all([handler(request()), handler(request())]);
     await handler(request());
     expect(checkDatabase).toHaveBeenCalledTimes(1);
-    await new Promise((resolve) => setTimeout(resolve, 220));
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     await handler(request());
     expect(checkDatabase).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs changes of state, and only one line per interval while failing", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let down = true;
+    const checkDatabase = () => (down ? Promise.reject(new Error("down")) : Promise.resolve());
+    const handler = createHealthHandler({ checkDatabase, logIntervalMs: 100 });
+    for (let i = 0; i < 5; i++) await handler(request());
+    expect(warn).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await handler(request());
+    expect(String(warn.mock.calls[1]?.[0])).toContain("still failing");
+    down = false;
+    await handler(request());
+    await handler(request());
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(String(info.mock.calls[0]?.[0])).toContain("recovered");
   });
 
   it("recovers as soon as the database answers again", async () => {

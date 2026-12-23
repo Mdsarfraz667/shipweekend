@@ -63,11 +63,13 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const result = await recordRepoEvent({ deliveryId, repoUrl: parsed.repoUrl, event: parsed.event }, { now: () => new Date() });
-    log.info(result.ok ? "delivery accepted" : "delivery refused", {
+    log[result.ok ? "info" : "warn"](result.ok ? "delivery accepted" : "delivery refused", {
       deliveryId,
       event,
       ...(result.ok ? { outcome: result.data.status } : { reason: result.error.code }),
     });
+    // 503 and not 400: the delivery is fine and can be redelivered from GitHub's webhook page.
+    if (!result.ok && result.error.code === "CONFLICT") return reply(503, { error: "Busy. Please redeliver." });
     if (!result.ok) return reply(400, { error: "Invalid payload." });
     if (result.data.status === "no-team") return reply(202, { status: "ignored" });
     if (result.data.status === "duplicate") return reply(200, { status: "duplicate" });
