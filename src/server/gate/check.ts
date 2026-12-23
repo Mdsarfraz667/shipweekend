@@ -1,10 +1,12 @@
 import "server-only";
 import { GATE_THRESHOLDS } from "@/config/gate";
+import { createLogger } from "@/lib/logger";
 import { db } from "@/server/db";
 import type { Deps, GithubStatsResult } from "@/server/deps";
 import { err, ok, type Result } from "@/server/result";
 import { evaluateGate, type GateCheck } from "./evaluate";
 
+const log = createLogger("gate");
 const HOUR_MS = 60 * 60 * 1000;
 
 export type GateStatus = "UNCHECKED" | "PASSED" | "FAILED" | "ERROR";
@@ -105,7 +107,7 @@ export async function checkGate(
       data: { gateStatus: "ERROR", gateError: fetched.reason, gateCheckedAt: now },
       select: GATE_COLUMNS,
     });
-    console.warn("[gate] GitHub check failed for user", userId, "-", fetched.reason);
+    log.warn("GitHub check failed", { userId, reason: fetched.reason });
     return ok(gateViewFromStored(updated, now, false));
   }
 

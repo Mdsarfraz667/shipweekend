@@ -5,6 +5,8 @@ import Credentials from "next-auth/providers/credentials";
 import GitHub from "next-auth/providers/github";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { after } from "next/server";
+import { createLogger } from "@/lib/logger";
+import { authLogger } from "@/server/auth/auth-logger";
 import { getDeps } from "@/server/deps";
 import { checkGateAfterSignIn } from "@/server/gate/after-sign-in";
 import { isTestLoginEnabled } from "@/config/env";
@@ -73,7 +75,10 @@ function scheduleGateCheck(userId: string): void {
   }
 }
 
+const log = createLogger("auth");
+
 const config: NextAuthConfig = {
+  logger: authLogger,
   // The generated client lives in src/generated/prisma, not @prisma/client, so the
   // adapter's parameter type does not match nominally; the runtime API is identical.
   adapter: PrismaAdapter(db as unknown as Parameters<typeof PrismaAdapter>[0]) as Adapter,
@@ -108,7 +113,7 @@ const config: NextAuthConfig = {
           },
         });
       } catch (error) {
-        console.error("[auth] could not refresh GitHub profile for user", user.id, error);
+        log.error("could not refresh GitHub profile", { userId: user.id, error });
       }
       scheduleGateCheck(user.id);
     },

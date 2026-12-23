@@ -6,7 +6,9 @@ import {
   toGithubWebhookEvent,
   verifyGithubSignature,
 } from "@/lib/github-webhook";
+import { createLogger, type Logger } from "@/lib/logger";
 import { readBodyCapped } from "@/lib/read-body";
+import { requestIdOf } from "@/lib/request-id";
 import { recordRepoEvent } from "@/server/services/repo-events";
 
 /*
@@ -19,26 +21,30 @@ import { recordRepoEvent } from "@/server/services/repo-events";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const LOG = "[webhook:github]";
-
 function reply(status: number, body: Record<string, string>): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function refuse(log: Logger, status: number, error: string, why: { reason: string; event?: string }): Response {
+  log.warn("delivery refused", why);
+  return reply(status, { error });
 }
 
 const noContent = (): Response => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 
 export async function POST(request: Request): Promise<Response> {
+  const log = createLogger("webhook", { requestId: requestIdOf(request) });
   const secret = githubWebhookSecret();
   if (!secret) {
-    console.warn(LOG, "delivery refused: GITHUB_WEBHOOK_SECRET is not configured");
+    log.warn("delivery refused", { reason: "GITHUB_WEBHOOK_SECRET is not configured" });
     return reply(503, { error: "Webhook is not configured." });
   }
 
   const body = await readBodyCapped(request, WEBHOOK_LIMITS.maxBodyBytes);
-  if (!body.ok) return reply(413, { error: "Payload too large." });
+  if (!body.ok) return refuse(log, 413, "Payload too large.", { reason: "body too large" });
 
   if (!verifyGithubSignature(body.bytes, request.headers.get("x-hub-signature-256"), secret)) {
-    console.warn(LOG, "delivery refused: missing or invalid signature");
+    log.warn("delivery refused", { reason: "missing or invalid signature" });
     return reply(401, { error: "Invalid signature." });
   }
 
@@ -46,25 +52,30 @@ export async function POST(request: Request): Promise<Response> {
   if (!event) return noContent();
 
   const deliveryId = request.headers.get("x-github-delivery");
-  if (!isValidDeliveryId(deliveryId)) return reply(400, { error: "Invalid delivery id." });
+  if (!isValidDeliveryId(deliveryId)) return refuse(log, 400, "Invalid delivery id.", { reason: "invalid delivery id", event });
 
   const parsed = parseGithubDelivery(event, new TextDecoder().decode(body.bytes));
   if (parsed.kind === "invalid") {
-    console.warn(LOG, "delivery refused: payload does not match the schema", deliveryId, event);
+    log.warn("delivery refused", { reason: "payload does not match the schema", deliveryId, event });
     return reply(400, { error: "Invalid payload." });
   }
   if (parsed.kind === "ignored") return noContent();
 
   try {
     const result = await recordRepoEvent({ deliveryId, repoUrl: parsed.repoUrl, event: parsed.event }, { now: () => new Date() });
+    log.info(result.ok ? "delivery accepted" : "delivery refused", {
+      deliveryId,
+      event,
+      ...(result.ok ? { outcome: result.data.status } : { reason: result.error.code }),
+    });
     if (!result.ok) return reply(400, { error: "Invalid payload." });
     if (result.data.status === "no-team") return reply(202, { status: "ignored" });
     if (result.data.status === "duplicate") return reply(200, { status: "duplicate" });
     return reply(201, { status: "recorded" });
   } catch (error) {
     // Name and code only: never the payload, the headers or the secret.
-    const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
-    console.error(LOG, "could not record delivery", deliveryId, error instanceof Error ? error.name : "unknown", code);
+    const code = typeof error === "object" && error && "code" in error ? String(error.code) : undefined;
+    log.error("could not record delivery", { deliveryId, errorName: error instanceof Error ? error.name : "unknown", code });
     return reply(500, { error: "Internal error." });
   }
 }

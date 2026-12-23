@@ -1,6 +1,9 @@
 import "server-only";
+import { createLogger } from "@/lib/logger";
 import type { Deps } from "@/server/deps";
 import { checkGate } from "./check";
+
+const log = createLogger("gate");
 
 /**
  * Runs a fresh gate check after a GitHub sign-in. Never throws: a GitHub
@@ -11,7 +14,6 @@ export async function checkGateAfterSignIn(userId: string, deps: Deps): Promise<
   try {
     await checkGate(userId, deps, { force: true });
   } catch (error) {
-    const name = error instanceof Error ? error.name : "Error";
-    console.error("[gate] check after sign-in failed for user", userId, name);
+    log.error("check after sign-in failed", { userId, error });
   }
 }

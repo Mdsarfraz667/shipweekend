@@ -5,12 +5,14 @@ import { StackTags } from "@/components/ideas/stack-tags";
 import { TEAM_MAX_MEMBERS } from "@/config/ideas";
 import { formatWeekendDate } from "@/lib/format-date";
 import { EMPTY_FILTERS } from "@/lib/ideas-filters";
+import { createLogger } from "@/lib/logger";
 import { getDeps } from "@/server/deps";
 import { listOpenIdeas, type IdeaCard } from "@/server/queries/ideas";
 
 /** How many open ideas the landing page strip shows. */
 export const OPEN_IDEAS_COUNT = 3;
 
+const log = createLogger("home");
 const PROBLEM_LENGTH = 120;
 const HEADING_ID = "open-ideas-heading";
 
@@ -73,7 +75,7 @@ export async function OpenIdeasSlot() {
   try {
     ideas = (await listOpenIdeas(EMPTY_FILTERS, getDeps())).items.slice(0, OPEN_IDEAS_COUNT);
   } catch (error) {
-    console.error("[home] could not load the open ideas", error);
+    log.error("could not load the open ideas", { error });
     return (
       <SectionShell>
         <p role="alert" className="rounded-md border border-danger bg-danger-soft px-4 py-3 text-danger">

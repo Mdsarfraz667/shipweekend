@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { formatWeekendDate } from "@/lib/format-date";
+import { createLogger } from "@/lib/logger";
 import { requireUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import type { Result } from "@/server/result";
@@ -9,13 +10,14 @@ import { rescheduleIdea, type RescheduleIdeaData } from "@/server/services/resch
 
 export type RescheduleFormState = { status: "idle" } | { status: "success" | "error"; message: string };
 
+const log = createLogger("ideas");
 const UNEXPECTED = "Something went wrong. Please try again.";
 
 async function reschedule(actorId: string, ideaId: unknown): Promise<Result<RescheduleIdeaData>> {
   try {
     return await rescheduleIdea(actorId, { ideaId }, getDeps());
   } catch (error) {
-    console.error("[ideas] rescheduleIdea failed", error);
+    log.error("rescheduleIdea failed", { error });
     return { ok: false, error: { code: "INTERNAL", message: UNEXPECTED } };
   }
 }

@@ -2,12 +2,14 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { DemoScreenshot } from "@/components/demos";
 import { formatWeekendDate } from "@/lib/format-date";
+import { createLogger } from "@/lib/logger";
 import { truncateText } from "@/config/demos";
 import { getDemoGallery, type DemoView } from "@/server/queries/demos";
 
 /** How many demos the landing page strip shows. */
 export const LATEST_DEMOS_COUNT = 3;
 
+const log = createLogger("home");
 const DESCRIPTION_LENGTH = 120;
 const HEADING_ID = "latest-demos-heading";
 
@@ -64,7 +66,7 @@ export async function LatestDemos() {
   try {
     demos = (await getDemoGallery(1, LATEST_DEMOS_COUNT)).items;
   } catch (error) {
-    console.error("[home] could not load the latest demos", error);
+    log.error("could not load the latest demos", { error });
     return (
       <SectionShell>
         <p role="alert" className="rounded-md border border-danger bg-danger-soft px-4 py-3 text-danger">

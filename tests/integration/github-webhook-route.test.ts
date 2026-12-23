@@ -292,6 +292,27 @@ describe("POST /api/webhooks/github", () => {
     expect(html).toContain(`href="${REPO}/pull/12"`);
   });
 
+  it("logs accepted and refused deliveries with the reason and one request id each", async () => {
+    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    vi.stubEnv("NODE_ENV", "production");
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const accepted = delivery(pushBody(), { deliveryId: "delivery-1" });
+    accepted.headers.set("x-request-id", "request-0001");
+    await POST(accepted);
+    await POST(delivery(pushBody(), { signature: null }));
+    await POST(delivery(pushBody(), { deliveryId: "not valid!" }));
+    await POST(delivery("x".repeat(WEBHOOK_LIMITS.maxBodyBytes + 1)));
+
+    expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
+      { scope: "webhook", message: "delivery accepted", fields: { requestId: "request-0001", deliveryId: "delivery-1", event: "push", outcome: "recorded" } },
+    ]);
+    const refused = warn.mock.calls.map(([line]) => JSON.parse(String(line)).fields as { reason: string; requestId: string });
+    expect(refused.map((fields) => fields.reason)).toEqual(["missing or invalid signature", "invalid delivery id", "body too large"]);
+    expect(new Set(refused.map((fields) => fields.requestId)).size).toBe(3);
+  });
+
   it("never logs the secret or the payload", async () => {
     await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const logged: unknown[][] = [];

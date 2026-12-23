@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIVE_VERSION_EVENT } from "@/config/live";
+import { createLogger } from "@/lib/logger";
 
 /**
  * Browser side of the live team stream (F-17), without React so it can be unit tested
@@ -36,6 +37,7 @@ export type ConnectOptions = {
 };
 
 /** The server sends 32 lowercase hex characters; anything else is ignored. */
+const log = createLogger("live");
 const versionSchema = z.string().regex(/^[0-9a-f]{32}$/);
 
 /**
@@ -55,7 +57,7 @@ export function connectTeamLive(options: ConnectOptions): { stop: () => void } {
 
   function onVersion(data: string): void {
     const accepted = acceptVersion(lastVersion, data);
-    if (!accepted) return console.warn("[live] ignored an unexpected message from the live stream");
+    if (!accepted) return log.warn("ignored an unexpected message from the live stream");
     lastVersion = accepted.version;
     if (accepted.changed) options.onChange();
   }

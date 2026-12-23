@@ -1,10 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import { LIVE_STREAM_LIMITS, type LiveStreamLimits } from "@/config/live";
+import { createLogger } from "@/lib/logger";
+import { requestIdOf } from "@/lib/request-id";
 import { getTeamLiveVersion } from "@/server/queries/live";
 import { createTeamLiveStream } from "./team-stream";
 
-const LOG = "[live:team]";
 /** Longest accepted team id (cuid ids are ~25 characters; seeded test ids are longer). */
 const TEAM_ID_MAX = 64;
 
@@ -30,10 +31,10 @@ function notFound(): Response {
 }
 
 /** Error name and code only: never the message, which could quote data. */
-function describeError(error: unknown): string {
-  const name = error instanceof Error ? error.name : "unknown";
-  const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
-  return code ? `${name} ${code}` : name;
+function describeError(error: unknown): { errorName: string; code?: string } {
+  const errorName = error instanceof Error ? error.name : "unknown";
+  const code = typeof error === "object" && error && "code" in error ? String(error.code) : undefined;
+  return { errorName, code };
 }
 
 /**
@@ -49,12 +50,13 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}) {
     const parsed = liveTeamIdSchema.safeParse((await context.params).id);
     if (!parsed.success) return notFound();
     const teamId = parsed.data;
+    const log = createLogger("live", { requestId: requestIdOf(request), teamId });
 
     let firstVersion: string | null;
     try {
       firstVersion = await loadVersion(teamId);
     } catch (error) {
-      console.error(LOG, "could not read the first version", teamId, describeError(error));
+      log.error("could not read the first version", describeError(error));
       return Response.json({ error: "Internal error." }, { status: 500, headers: HEADERS_NO_STORE });
     }
     if (firstVersion === null) return notFound();
@@ -64,7 +66,7 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}) {
       loadVersion: () => loadVersion(teamId),
       limits,
       signal: request.signal,
-      onError: (error) => console.error(LOG, "version check failed, closing the stream", teamId, describeError(error)),
+      onError: (error) => log.error("version check failed, closing the stream", describeError(error)),
     });
     return new Response(body, {
       headers: {
