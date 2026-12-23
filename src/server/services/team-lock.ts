@@ -8,9 +8,10 @@ import { err, type AppError, type Result } from "@/server/result";
 /*
  * The Team row lock and the translation of expected database failures, shared by every
  * service that writes to a team or its idea: join requests, startTeam, updateTeamSettings,
- * updateIdea, closeIdea, rescheduleIdea, submitDemo (D-013, D-028). Inserts that only point
- * to a team (tasks, updates, confirmations, webhook events) use the translation alone. Lock order: Team row
- * first, then Idea, then child rows.
+ * updateIdea, closeIdea, rescheduleIdea, submitDemo (D-013, D-028). Each of them checks who is
+ * calling before it takes the lock, and again under it where that can change. Writes that only
+ * point to a team (tasks, updates, confirmations, webhook events) use the translation alone.
+ * Lock order: Team row first, then Idea, then child rows.
  */
 
 // ---------------------------------------------------------------------------
