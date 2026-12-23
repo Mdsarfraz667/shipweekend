@@ -72,9 +72,14 @@ const TIMING: LiveClientTiming = {
   streamDeadlineMs: 65_000,
   pollIntervalMs: 10_000,
   streamRetryMs: 120_000,
+  rolloverGraceMs: 3_000,
+  jitterRatio: 0.2,
 };
 
-function setup(options: { hidden?: boolean; poll?: ConnectOptions["poll"] } = {}) {
+/** The middle of the jitter band: every delay is exactly the configured one. */
+const NO_JITTER = () => 0.5;
+
+function setup(options: { hidden?: boolean; poll?: ConnectOptions["poll"]; random?: () => number } = {}) {
   const sources: FakeSource[] = [];
   const states: LiveState[] = [];
   const onChange = vi.fn();
@@ -94,13 +99,17 @@ function setup(options: { hidden?: boolean; poll?: ConnectOptions["poll"] } = {}
     onState: (state) => states.push(state),
     onChange,
     timing: TIMING,
+    random: options.random ?? NO_JITTER,
   });
   const current = () => sources[sources.length - 1];
   return { sources, states, onChange, visibility, connection, current, poll };
 }
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("connectTeamLive", () => {
   it("opens one stream and says Live once it is open", () => {
@@ -220,10 +229,11 @@ describe("connectTeamLive: reconnecting", () => {
       expect(states.at(-1)).toBe("live");
       await vi.advanceTimersByTimeAsync(50_000);
       current().fireError();
-      expect(states.at(-1)).toBe("reconnecting");
       await vi.advanceTimersByTimeAsync(1_000);
     }
     expect(sources).toHaveLength(11);
+    // A normal rollover is not news: the line never left "Live" (D-029).
+    expect(states).not.toContain("reconnecting");
     expect(poll).not.toHaveBeenCalled();
   });
 
@@ -298,6 +308,7 @@ describe("connectTeamLive: polling", () => {
   });
 
   it("says Reconnecting… while polls fail or answer nonsense, and recovers", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     let answer: () => Promise<string> = async () => Promise.reject(new Error("offline"));
     const harness = await intoPolling({ poll: () => answer() });
     expect(harness.states).not.toContain("polling");
@@ -370,5 +381,127 @@ describe("connectTeamLive: polling", () => {
     expect(harness.states).toHaveLength(before);
     expect(harness.poll).toHaveBeenCalledTimes(1);
     expect(harness.sources).toHaveLength(3);
+  });
+});
+
+describe("connectTeamLive: a normal rollover stays Live", () => {
+  /** A stream that lived its full life has just ended. */
+  async function afterHealthyStream(): Promise<Harness> {
+    const harness = setup();
+    harness.current().fireOpen();
+    harness.current().emit(V1);
+    await vi.advanceTimersByTimeAsync(50_000);
+    harness.current().fireError();
+    return harness;
+  }
+
+  it("says Reconnecting… as soon as the next stream fails", async () => {
+    const { states, current } = await afterHealthyStream();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(states.at(-1)).toBe("live");
+    current().fireError();
+    expect(states.at(-1)).toBe("reconnecting");
+  });
+
+  it("says Reconnecting… when the next stream has not opened after the grace period", async () => {
+    const { states, current } = await afterHealthyStream();
+    await vi.advanceTimersByTimeAsync(TIMING.rolloverGraceMs - 1);
+    expect(states.at(-1)).toBe("live");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(states.at(-1)).toBe("reconnecting");
+    current().fireOpen();
+    expect(states.at(-1)).toBe("live");
+  });
+
+  it("stays paused when the tab is hidden during the grace period", async () => {
+    const { states, visibility } = await afterHealthyStream();
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(TIMING.rolloverGraceMs * 2);
+    expect(states.at(-1)).toBe("paused");
+  });
+});
+
+describe("connectTeamLive: hiding and showing the tab", () => {
+  it("opens a stream, not polling, when a stream that recovered was healthy before the tab was hidden", async () => {
+    const { sources, states, visibility, current, poll } = await intoPolling();
+    await vi.advanceTimersByTimeAsync(TIMING.streamRetryMs);
+    current().fireOpen();
+    current().emit(V1);
+    await vi.advanceTimersByTimeAsync(TIMING.healthyStreamMs);
+    const polls = poll.mock.calls.length;
+    visibility.set(true);
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sources).toHaveLength(5);
+    expect(poll).toHaveBeenCalledTimes(polls);
+    current().fireOpen();
+    expect(states.at(-1)).toBe("live");
+  });
+
+  it("keeps the time of the next stream retry", async () => {
+    const { sources, visibility } = await intoPolling();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      visibility.set(true);
+      visibility.set(false);
+    }
+    expect(sources).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(TIMING.streamRetryMs - 90_000);
+    expect(sources).toHaveLength(4);
+  });
+
+  it("tries a stream again at once when the tab was hidden in the middle of a retry", async () => {
+    const { sources, visibility } = await intoPolling();
+    await vi.advanceTimersByTimeAsync(TIMING.streamRetryMs);
+    expect(sources).toHaveLength(4);
+    visibility.set(true);
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sources).toHaveLength(5);
+  });
+});
+
+describe("connectTeamLive: jitter", () => {
+  // Just under 1, as Math.random never returns 1.
+  it.each([
+    { random: 0, factor: 0.8 },
+    { random: 0.25, factor: 0.9 },
+    { random: 0.999999, factor: 1.2 },
+  ])("spreads reconnects, polls and stream retries (random $random → ×$factor)", async ({ random, factor }) => {
+    const { sources, current, poll } = setup({ random: () => random });
+    /** Nothing before `base × factor`, something right after it. */
+    const expectAfter = async (base: number, count: () => number) => {
+      const before = count();
+      await vi.advanceTimersByTimeAsync(base * factor - 5);
+      expect(count()).toBe(before);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(count()).toBe(before + 1);
+    };
+    const streams = () => sources.length;
+    current().fireError();
+    await expectAfter(TIMING.reconnectBaseMs, streams);
+    current().fireError();
+    await expectAfter(TIMING.reconnectBaseMs * 2, streams);
+    current().fireError();
+    await expectAfter(TIMING.pollIntervalMs, () => poll.mock.calls.length);
+    await expectAfter(TIMING.streamRetryMs - (TIMING.pollIntervalMs * factor + 5) / factor, streams);
+  });
+});
+
+describe("connectTeamLive: reporting failed polls", () => {
+  it("names the error once per outage, not on every poll", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let working = false;
+    const poll = async () => (working ? V1 : Promise.reject(new TypeError("secret detail")));
+    await intoPolling({ poll });
+    await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs * 3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0].join(" ")).toContain("TypeError");
+    expect(warn.mock.calls[0].join(" ")).not.toContain("secret detail");
+    working = true;
+    await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs);
+    working = false;
+    await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs * 2);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });

@@ -55,6 +55,7 @@ export function LiveUpdates({ teamId }: { teamId: string }) {
         setUpdatedAt(Date.now());
       },
       timing: LIVE_CLIENT_TIMING,
+      random: Math.random,
     });
     return connection.stop;
   }, [teamId, router]);

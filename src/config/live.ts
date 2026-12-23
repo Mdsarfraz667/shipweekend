@@ -48,6 +48,13 @@ export type LiveClientTiming = {
   pollIntervalMs: number;
   /** While polling, try a stream again this often. */
   streamRetryMs: number;
+  /** After a stream that ended normally, keep saying "Live" this long while the next one opens. */
+  rolloverGraceMs: number;
+  /**
+   * Reconnects, polls and stream retries are spread by up to this share either way, so pages
+   * whose streams were all cut at once (a deploy) do not come back in step.
+   */
+  jitterRatio: number;
 };
 
 export const LIVE_CLIENT_TIMING: LiveClientTiming = {
@@ -58,6 +65,8 @@ export const LIVE_CLIENT_TIMING: LiveClientTiming = {
   streamDeadlineMs: LIVE_STREAM_LIMITS.maxDurationMs + 15 * SECOND,
   pollIntervalMs: 10 * SECOND,
   streamRetryMs: 2 * 60 * SECOND,
+  rolloverGraceMs: 3 * SECOND,
+  jitterRatio: 0.2,
 };
 
 /** A poll without an answer after this long has failed. */

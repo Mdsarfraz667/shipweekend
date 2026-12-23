@@ -33,6 +33,8 @@ export type ConnectOptions = {
   /** Called when a version different from the last one arrives (never for the first). */
   onChange: () => void;
   timing: LiveClientTiming;
+  /** From 0 up to 1, like Math.random: spreads the delays (`timing.jitterRatio`). */
+  random: () => number;
 };
 
 /** The server sends 32 lowercase hex characters; anything else is ignored. */
@@ -64,7 +66,13 @@ class TeamLiveConnection {
   private failures = 0;
   /** Set while polling; aborting it ends the polling. */
   private polling: AbortController | null = null;
+  /** When the next stream is due while polling. Kept while the tab is hidden. */
+  private streamRetryAt: number | null = null;
+  /** A failed poll was already reported; reset by one that works. */
+  private pollFailureReported = false;
   private streamTimer: Timer;
+  /** Runs while a stream that ended normally is being replaced and the page still says "Live". */
+  private graceTimer: Timer;
   private watchdog: Timer;
   private pollTimer: Timer;
   private readonly unsubscribe: () => void;
@@ -92,7 +100,11 @@ class TeamLiveConnection {
 
   /** Closes the stream and stops every timer and request. */
   private suspend(): void {
+    if (this.streamWasHealthy()) this.failures = 0;
+    // We cut this try short, the network did not: when polling resumes, try again at once.
+    else if (this.source) this.streamRetryAt = Date.now();
     clearTimeout(this.streamTimer);
+    this.endGrace();
     this.closeSource();
     this.stopPolling();
   }
@@ -103,10 +115,26 @@ class TeamLiveConnection {
     this.source = null;
   }
 
+  /** The current stream has delivered for long enough to forget earlier failures. */
+  private streamWasHealthy(): boolean {
+    if (!this.source || this.deliveringSince === null) return false;
+    return Date.now() - this.deliveringSince >= this.options.timing.healthyStreamMs;
+  }
+
+  private endGrace(): void {
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+  }
+
+  private spread(delayMs: number): number {
+    return delayMs * (1 + this.options.timing.jitterRatio * (2 * this.options.random() - 1));
+  }
+
   private openStream(): void {
     clearTimeout(this.streamTimer);
+    this.streamRetryAt = null;
     const firstTry = this.lastVersion === null && this.failures === 0;
-    if (!this.polling) this.options.onState(firstTry ? "connecting" : "reconnecting");
+    if (!this.polling && !this.graceTimer) this.options.onState(firstTry ? "connecting" : "reconnecting");
     const created = this.options.createSource(this.options.url);
     this.source = created;
     this.deliveringSince = null;
@@ -116,49 +144,67 @@ class TeamLiveConnection {
     };
     created.onVersion((data) => whenCurrent(() => this.onStreamVersion(data))());
     // While polling, an open stream proves nothing until it delivers a version.
-    created.onOpen(whenCurrent(() => (this.polling ? undefined : this.options.onState("live"))));
-    created.onError(whenCurrent(() => this.endStream(this.failures + 1)));
-    this.watchdog = setTimeout(
-      () => this.endStream(this.options.timing.maxFailedStreams),
-      this.options.timing.firstVersionTimeoutMs,
-    );
+    created.onOpen(whenCurrent(() => (this.polling ? undefined : this.sayLive())));
+    created.onError(whenCurrent(() => this.endStream("ended")));
+    this.watchdog = setTimeout(() => this.endStream("silent"), this.options.timing.firstVersionTimeoutMs);
   }
 
-  private onStreamVersion(data: string): void {
-    if (!this.takeVersion(data) || this.deliveringSince !== null) return;
-    this.deliveringSince = Date.now();
-    clearTimeout(this.watchdog);
-    this.watchdog = setTimeout(() => this.endStream(this.failures + 1), this.options.timing.streamDeadlineMs);
-    if (!this.polling) return;
-    this.stopPolling();
+  private sayLive(): void {
+    this.endGrace();
     this.options.onState("live");
   }
 
-  /**
-   * The stream is over: the server's time limit, a cut connection, an error answer or
-   * silence. `failures` is the new count unless this stream lived long enough to reset it.
-   * EventSource would reconnect by itself, but without backoff and without ever giving up.
-   */
-  private endStream(failures: number): void {
-    const { healthyStreamMs, maxFailedStreams, reconnectBaseMs } = this.options.timing;
-    const healthy = this.deliveringSince !== null && Date.now() - this.deliveringSince >= healthyStreamMs;
-    this.closeSource();
-    this.failures = healthy ? 0 : Math.min(failures, maxFailedStreams);
-    if (this.polling) return this.planStreamRetry();
-    if (this.failures >= maxFailedStreams) return this.startPolling();
-    this.options.onState("reconnecting");
-    const delay = reconnectBaseMs * 2 ** Math.max(0, this.failures - 1);
-    this.streamTimer = setTimeout(() => this.openStream(), delay);
+  private onStreamVersion(data: string): void {
+    if (!this.takeVersion(data)) return console.warn("[live] ignored an unexpected message from the live stream");
+    if (this.deliveringSince !== null) return;
+    this.deliveringSince = Date.now();
+    clearTimeout(this.watchdog);
+    this.watchdog = setTimeout(() => this.endStream("dead"), this.options.timing.streamDeadlineMs);
+    if (!this.polling) return;
+    this.stopPolling();
+    this.sayLive();
   }
 
+  /**
+   * The stream is over. "ended": the server's time limit, a cut connection or an error
+   * answer. "silent": it never delivered, so something holds it back: poll at once. "dead":
+   * it outlived the server's limit. EventSource would reconnect by itself, but without
+   * backoff and without ever giving up.
+   */
+  private endStream(reason: "ended" | "silent" | "dead"): void {
+    const { maxFailedStreams, reconnectBaseMs } = this.options.timing;
+    const healthy = this.streamWasHealthy();
+    this.closeSource();
+    if (healthy) this.failures = 0;
+    else this.failures = reason === "silent" ? maxFailedStreams : Math.min(this.failures + 1, maxFailedStreams);
+    if (this.polling) return this.planStreamRetry();
+    if (this.failures >= maxFailedStreams) return this.startPolling();
+    if (healthy && reason === "ended") this.startGrace();
+    else this.sayReconnecting();
+    const delay = reconnectBaseMs * 2 ** Math.max(0, this.failures - 1);
+    this.streamTimer = setTimeout(() => this.openStream(), this.spread(delay));
+  }
+
+  private startGrace(): void {
+    this.endGrace();
+    this.graceTimer = setTimeout(() => this.sayReconnecting(), this.options.timing.rolloverGraceMs);
+  }
+
+  private sayReconnecting(): void {
+    this.endGrace();
+    this.options.onState("reconnecting");
+  }
+
+  /** Plans the next try while polling, or keeps the time planned before the tab was hidden. */
   private planStreamRetry(): void {
-    this.streamTimer = setTimeout(() => this.openStream(), this.options.timing.streamRetryMs);
+    this.streamRetryAt ??= Date.now() + this.spread(this.options.timing.streamRetryMs);
+    this.streamTimer = setTimeout(() => this.openStream(), Math.max(0, this.streamRetryAt - Date.now()));
   }
 
   private startPolling(): void {
     const controller = new AbortController();
     this.polling = controller;
-    this.options.onState("reconnecting");
+    this.sayReconnecting();
     this.planStreamRetry();
     void this.pollOnce(controller.signal);
   }
@@ -171,21 +217,33 @@ class TeamLiveConnection {
 
   /** The next poll is planned only after this one has finished: no pile-up. */
   private async pollOnce(signal: AbortSignal): Promise<void> {
-    const version = await this.options.poll(this.options.pollUrl, signal).catch(() => null);
-    if (signal.aborted) return;
-    // A failed poll is shown in the status line and tried again at the next interval.
-    const ok = version !== null && this.takeVersion(version);
-    this.options.onState(ok ? "polling" : "reconnecting");
-    this.pollTimer = setTimeout(() => void this.pollOnce(signal), this.options.timing.pollIntervalMs);
+    let failure: string | null = null;
+    try {
+      const version = await this.options.poll(this.options.pollUrl, signal);
+      if (signal.aborted) return;
+      if (!this.takeVersion(version)) failure = "UnexpectedAnswer";
+    } catch (error) {
+      if (signal.aborted) return;
+      failure = error instanceof Error ? error.name : "unknown";
+    }
+    this.reportPoll(failure);
+    const delay = this.spread(this.options.timing.pollIntervalMs);
+    this.pollTimer = setTimeout(() => void this.pollOnce(signal), delay);
+  }
+
+  /** Shows the result in the status line; the console gets one line per outage, not per poll. */
+  private reportPoll(failure: string | null): void {
+    this.options.onState(failure === null ? "polling" : "reconnecting");
+    if (failure !== null && !this.pollFailureReported) {
+      console.warn("[live] could not check for updates, trying again:", failure);
+    }
+    this.pollFailureReported = failure !== null;
   }
 
   /** Remembers a version and reports a change. False when `data` is not a version. */
   private takeVersion(data: string): boolean {
     const accepted = acceptVersion(this.lastVersion, data);
-    if (!accepted) {
-      console.warn("[live] ignored an unexpected live update message");
-      return false;
-    }
+    if (!accepted) return false;
     this.lastVersion = accepted.version;
     if (accepted.changed) this.options.onChange();
     return true;
@@ -211,12 +269,31 @@ export function browserLiveSource(url: string): LiveSource {
 
 const pollAnswerSchema = z.object({ version: z.string() });
 
-/** One poll with `fetch`. Rejects on an error status, a timeout or an unexpected body. */
+/** An error whose name says the status, because only names are reported. */
+function httpStatusError(status: number): Error {
+  return Object.assign(new Error("Live version request failed."), { name: `HttpStatus${status}` });
+}
+
+/**
+ * One poll with `fetch`. Rejects on an error status, a timeout, an unexpected body or when
+ * `signal` aborts. One controller joins the signal and the timeout: `AbortSignal.any` is
+ * missing in the oldest browsers Next.js supports.
+ */
 export async function browserLivePoll(url: string, signal: AbortSignal): Promise<string> {
-  const response = await fetch(url, {
-    cache: "no-store",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(LIVE_POLL_TIMEOUT_MS)]),
-  });
-  if (!response.ok) throw new Error(`Live version request failed with status ${response.status}.`);
-  return pollAnswerSchema.parse(await response.json()).version;
+  signal.throwIfAborted();
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("No answer in time.", "TimeoutError")),
+    LIVE_POLL_TIMEOUT_MS,
+  );
+  try {
+    const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+    if (!response.ok) throw httpStatusError(response.status);
+    return pollAnswerSchema.parse(await response.json()).version;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
 }
