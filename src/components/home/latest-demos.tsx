@@ -26,12 +26,12 @@ function LatestDemoCard({ demo }: { demo: DemoView }) {
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
           Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
-        <h3 id={titleId} className="text-base leading-snug [overflow-wrap:anywhere]">
+        <h3 id={titleId} className="text-base leading-snug">
           <Link href={`/demos/${demo.id}`} className="text-ink">
             {demo.title}
           </Link>
         </h3>
-        <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">
+        <p className="text-sm text-ink-muted">
           {truncateText(demo.description, DESCRIPTION_LENGTH)}
         </p>
       </article>

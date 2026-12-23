@@ -72,6 +72,20 @@ const EDITABILITY_ERRORS = {
   closed: { code: "RULE_VIOLATION", message: "The weekend has closed, so the demo can no longer be changed." },
 } as const;
 
+const TEAM_NOT_FOUND = "That team does not exist.";
+
+/** Member check without a lock, so strangers never queue on the team row. Re-checked under the lock. */
+async function requireDemoMember(actorId: string, teamId: string): Promise<Result<null>> {
+  const team = await db.team.findUnique({
+    where: { id: teamId },
+    select: { members: { where: { userId: actorId }, select: { id: true } } },
+  });
+  if (!team) return err("NOT_FOUND", TEAM_NOT_FOUND);
+  if (team.members.length > 0) return ok(null);
+  const { code, message } = EDITABILITY_ERRORS["not-member"];
+  return err(code, message);
+}
+
 /**
  * Creates or updates the team's single demo (upsert on teamId).
  *
@@ -81,7 +95,7 @@ const EDITABILITY_ERRORS = {
  * transaction; later edits keep the original shippedAt and submitter.
  * The team row is locked (FOR UPDATE) so two members submitting at the same
  * moment are serialised instead of racing on the unique teamId. A lock wait that
- * times out returns CONFLICT "try again" (D-028).
+ * times out returns CONFLICT "try again", and only members ever queue for it (D-028).
  */
 export async function submitDemo(
   actorId: string,
@@ -92,6 +106,9 @@ export async function submitDemo(
   if (!parsed.success) return fromZodError(parsed.error);
   const { teamId, screenshotUrl, ...links } = parsed.data;
   const fields = { ...links, screenshotUrl: screenshotUrl ?? null };
+
+  const member = await requireDemoMember(actorId, teamId);
+  if (!member.ok) return member;
 
   try {
     return await db.$transaction(
@@ -110,7 +127,7 @@ async function submitUnderLock(
   args: { actorId: string; teamId: string; fields: DemoFields; now: Date },
 ): Promise<Result<{ demoId: string }>> {
   const { actorId, teamId, fields, now } = args;
-  if (!(await lockTeam(tx, teamId))) return err("NOT_FOUND", "That team does not exist.");
+  if (!(await lockTeam(tx, teamId))) return err("NOT_FOUND", TEAM_NOT_FOUND);
 
   const team = await tx.team.findUniqueOrThrow({
     where: { id: teamId },

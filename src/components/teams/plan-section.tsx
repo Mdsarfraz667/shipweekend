@@ -28,7 +28,7 @@ export function GoalSection({ team, isOwner, ideaId }: GoalSectionProps) {
       {team.goal ? (
         <p className="text-lg">
           <span className="text-ink-muted">{GOAL_PREFIX}</span>{" "}
-          <strong className="break-words font-bold">{team.goal}</strong>
+          <strong className="font-bold">{team.goal}</strong>
         </p>
       ) : (
         <p className="text-ink-muted">

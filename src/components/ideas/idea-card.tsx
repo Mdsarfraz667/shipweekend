@@ -29,7 +29,7 @@ export function IdeaCard({ idea, now, fit = null }: { idea: IdeaCardData; now: D
           {weekendCountdown(idea.weekendDate, now).sentence}
         </p>
       </div>
-      <h2 id={titleId} className="text-lg leading-snug [overflow-wrap:anywhere]">
+      <h2 id={titleId} className="text-lg leading-snug">
         <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">
           {idea.title}
         </Link>

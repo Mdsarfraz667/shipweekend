@@ -529,6 +529,18 @@ also covers what was a known limit here: inserts that point to a team (tasks, pr
 updates, participation confirmations, webhook events) wait for a key-share lock on the Team
 row, and now return the same CONFLICT.
 
+Correction (lock follow-ups): two gaps were left.
+- **Permission before the lock.** `closeIdea`, `updateIdea` and `submitDemo` locked the Team row
+  first and only then checked the caller, so any signed-in user could queue on a team they may
+  never change, and got a slow CONFLICT instead of FORBIDDEN. All three now read the owner (or
+  membership) first, without a lock, and answer FORBIDDEN or NOT_FOUND at once, as `startTeam`,
+  `rescheduleIdea`, accept and decline already did. The check under the lock stays and decides.
+- **Task changes.** `toggleTask` and `assignTask` update an existing task and were not wrapped
+  in `translateOrThrow`, so a lock or statement timeout reached the user as a 500. They now
+  return the same CONFLICT, and it is logged the same way.
+
+Evidence: tests/integration/owner-check-before-lock.test.ts and team-lock-timeout.test.ts.
+
 ## D-029 Live streams are capped per viewer, end after 50 seconds, and fall back to polling
 D-025 left two gaps: nothing limited how many streams one client opens, and a host that cuts
 long responses left the page reconnecting forever.

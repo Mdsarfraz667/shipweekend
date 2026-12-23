@@ -544,7 +544,7 @@ are unmerged, and continue from there without redoing merged work.
   without real GitHub (B-001). A timed-out send is abandoned, not cancelled. In the
   development preview the unsubscribe link is redacted, so it cannot be clicked. The
   invalid-token rate limit on `/api/unsubscribe` waits for item 3.
-- 2026-12-24 05:05 — Launch item 3 merged (feat/22-rate-limiting, D-030; the audit is
+- 2026-12-24 03:46 — Launch item 3 merged (feat/22-rate-limiting, D-030; the audit is
   in `docs/notes/22-rate-limiting.md`).
   **Before:** no entry point had a request rate limit. The only related controls were
   the 60-second cooldown on the gate re-check button and the cap on open live streams.
@@ -576,6 +576,45 @@ are unmerged, and continue from there without redoing merged work.
   answering 500. If the database hangs the limiter can wait up to 12 s, longer than
   GitHub waits for a webhook. The README still says CI has never run on GitHub, which is
   no longer true (to be corrected with item 8).
+  CI on `main` after this merge (55a5100): 1367 Vitest tests, 286 Playwright passed /
+  1 flaky / 4 skipped. The flaky one is `live-team.spec.ts:88`, the page-title race in
+  the axe scan (see the entry of 05:40 above); its fix is on `test/26-e2e-flaky-races`,
+  not merged yet.
+- 2026-12-24 04:30 — Follow-up to launch item 2 merged (fix/27-lock-followups, correction
+  under D-028). This closes follow-up (c): `closeIdea`, `updateIdea` and `submitDemo`
+  took the team lock before checking the caller, so someone who was not the owner (or
+  not a member) queued on a lock they could never use; they now get FORBIDDEN from a
+  read without a lock, and the check under the lock still decides. `toggleTask` and
+  `assignTask` answered 500 on a lock timeout and now answer CONFLICT like the other
+  team writers. Tests were written first (5 failed before the fixes). Branch CI: 1375
+  Vitest tests, 286 Playwright passed / 1 flaky (the same title race) / 4 skipped.
+  Not fixed: `createIdea` and the profile, email-setting and notification writers are
+  not wrapped and answer 500 on a statement timeout; if the connection pool is
+  exhausted the new early reads probably answer 500 where CONFLICT came before (read
+  from the code, not tested).
+  CI on `main` after this merge (13ee50b): 102 test files, 287 Playwright passed /
+  4 skipped, 0 flaky.
+- 2026-12-24 05:25 — Flaky end-to-end tests fixed and merged (test/26-e2e-flaky-races).
+  Two causes. (A) The axe `document-title` failures were a test race: Next streams
+  `<title>` separately, so under `next dev` a page can be without a title for a moment
+  after a load, a navigation or a refresh (up to 2 s on a loaded machine). On a
+  production build the title always arrived before the heading, signed out. All specs
+  now scan through one helper in `tests/e2e/helpers.ts` that waits for a non-empty title
+  and fails clearly if none arrives; the copies in six specs are gone and no rule or
+  assertion changed. (B) The 4px overflow at 320px was a real layout bug: user-written
+  text made of one long word could not wrap, and how far it overflowed depended on the
+  fonts. A worst-case test then found the same bug on the landing page (212px), the
+  demo gallery and demo page, team pages, the profile and the join form. Fixed with one
+  base rule, `main { overflow-wrap: anywhere }` in `src/app/globals.css` (tables keep
+  `break-word`); per-element classes were removed. `expectNoHorizontalScroll` was also
+  hiding overflow on the phone project, because it compared with `window.innerWidth`,
+  which grows with the overflow under mobile emulation; it now compares with the layout
+  width and names the elements past the edge. New `tests/e2e/long-words.spec.ts` covers
+  every page that shows user text, for each kind of viewer. Branch CI with `main` merged
+  in: 301 Playwright passed / 4 skipped, 0 flaky, 0 failed. Still possible: a second
+  live refresh that starts while axe is scanning could leave the page untitled; not
+  seen in any run. Not tested: the title on a production build while signed in. User
+  text placed outside `main` later (header, footer) would need its own wrapping.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
