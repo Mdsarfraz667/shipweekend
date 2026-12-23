@@ -59,11 +59,9 @@ pattern first, so junk never reaches the database. At larger scale a functional 
 `lower(username)` would avoid the sequential scan of the fallback query (needs a
 migration, so not done here).
 
-**404 status.** The app has a root `loading.tsx`, so the page shell is streamed before
-the profile page runs. An unknown username therefore renders the not-found UI with
-`<meta name="robots" content="noindex">` but an HTTP status of 200, and the canonical
-case redirect is done client-side. Removing the root `loading.tsx` would give a real 404
-and 308; it is outside this feature's files.
+**404 status.** `(found)/layout.tsx` looks the username up before `loading.tsx` streams, so
+an unknown username is a real 404 (D-027). The canonical case redirect still runs in the
+page, after streaming starts, so it is done client-side and not with a 308.
 
 ## Request path: "Save profile"
 

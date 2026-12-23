@@ -82,9 +82,9 @@ are the last line of defence.**
 3. *Why does `/u/Octo` work for `octo`?* GitHub logins are case-insensitive: exact match
    first (index), then case-insensitive fallback, then redirect to the stored spelling.
    The fallback cannot use the unique index; an index on `lower(username)` would fix that.
-4. *Why does an unknown profile return HTTP 200?* The route streams from a root
-   `loading.tsx`, so the status is sent before `notFound()` runs. The page adds `noindex`.
-   Removing the loading boundary would give a real 404.
+4. *How does an unknown profile return a real 404 when the page streams?* A `loading.tsx`
+   fixes the status at 200 as soon as it is sent. A layout above it looks the username up
+   first and calls `notFound()`; the skeleton streams only for profiles that exist (D-027).
 
 ## 3. GitHub experience gate
 
@@ -528,8 +528,7 @@ are the last line of defence.**
    the weekend (needs the webhook feature) and weight confirmations by it.
 4. `pg_trgm` index for the role filter and `lower(username)` index for profile lookups,
    with `EXPLAIN` on realistic data.
-5. Real 404 status codes for unknown teams, demos and profiles (move the loading
-   boundaries).
+5. Real 404 status codes for unknown ids: done (D-027).
 6. A weekend countdown (owner's backlog). In-app notifications are done (§13); email or
    live updates for them are not.
 

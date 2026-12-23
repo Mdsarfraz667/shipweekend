@@ -102,9 +102,8 @@ test("a profile URL with different letter case redirects to the canonical userna
 });
 
 test("unknown username shows the not-found page", async ({ page }) => {
-  // The root loading.tsx streams the shell first, so the HTTP status is already 200 when
-  // notFound() runs; Next marks the page noindex instead. We assert what users and crawlers see.
-  await page.goto(`/u/${uniqueUsername("ghost")}`);
+  const response = await page.goto(`/u/${uniqueUsername("ghost")}`);
+  expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "No developer with that username" })).toBeVisible();
   await expect(page.locator('meta[name="robots"][content*="noindex"]').first()).toBeAttached();
 });

@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { DEMO_GALLERY_PAGE_SIZE } from "@/config/demos";
+import { isPlausibleId } from "@/lib/record-id";
 import { db } from "@/server/db";
 import type { TeamStatusValue } from "@/server/services/demos";
 
@@ -116,8 +117,15 @@ export async function getDemoGallery(
   };
 }
 
+/** True when `getDemoById` would return this demo. A cheap check that runs before the page streams. */
+export async function isPublicDemo(id: string): Promise<boolean> {
+  if (!isPlausibleId(id)) return false;
+  return (await db.demo.findFirst({ where: { id, ...SHIPPED_DEMO }, select: { id: true } })) !== null;
+}
+
 /** One shipped demo, or null when the id is unknown or the team has not shipped. */
 export async function getDemoById(id: string): Promise<DemoView | null> {
+  if (!isPlausibleId(id)) return null;
   const row = await db.demo.findFirst({ where: { id, ...SHIPPED_DEMO }, select: demoSelect });
   return row ? toDemoView(row) : null;
 }

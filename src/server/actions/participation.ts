@@ -38,6 +38,6 @@ export async function confirmParticipationAction(
   if (!result.ok) return { status: "error", message: result.error.message };
 
   revalidatePath(`/teams/${result.data.teamId}`);
-  revalidatePath("/u/[username]", "page");
+  revalidatePath("/u/[username]/(found)", "page");
   return { status: "success", message: "Answer saved." };
 }
