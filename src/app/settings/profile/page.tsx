@@ -4,18 +4,21 @@ import { redirect } from "next/navigation";
 import { toFormValues } from "@/components/profile/form-values";
 import { GateSlot } from "@/components/profile/gate-slot";
 import { ProfileForm } from "@/components/profile/profile-form";
+import { EmailSettingsSection } from "@/components/settings/email-settings-section";
 import { Card } from "@/components/ui";
 import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
+import { getDeps } from "@/server/deps";
 import { getGateView } from "@/server/gate/check";
-import { getEditableProfile } from "@/server/queries/profile";
+import { getEditableProfile, getEmailSettings } from "@/server/queries/profile";
 
 export const metadata: Metadata = { title: "Profile settings" };
 
 export default async function ProfileSettingsPage() {
   const user = await requireUser("/settings/profile");
   const profile = await getEditableProfile(user.id);
-  if (!profile) redirect("/signin");
+  const emailSettings = await getEmailSettings(user.id);
+  if (!profile || !emailSettings) redirect("/signin");
 
   const isComplete = profile.profileCompletedAt !== null;
   // Users the gate refuses are sent here to see their numbers, so put the panel first for them.
@@ -38,6 +41,14 @@ export default async function ProfileSettingsPage() {
         />
       </Card>
     </section>
+  );
+  const emailSection = (
+    <EmailSettingsSection
+      key="email-settings"
+      available={getDeps().email !== null}
+      email={emailSettings.email}
+      enabled={emailSettings.emailNotifications}
+    />
   );
 
   return (
@@ -65,7 +76,7 @@ export default async function ProfileSettingsPage() {
         Keyed siblings in one array: when a re-check passes and the panel moves below the
         form, React moves it instead of remounting it, so the re-check message survives.
       */}
-      {gateFirst ? [gatePanel, profileSection] : [profileSection, gatePanel]}
+      {gateFirst ? [gatePanel, profileSection, emailSection] : [profileSection, gatePanel, emailSection]}
     </div>
   );
 }

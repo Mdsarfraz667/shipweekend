@@ -7,6 +7,7 @@ import { nextSaturday } from "@/lib/dates";
 import { testGateColumns, type StoredGateColumns } from "@/server/auth/test-login";
 import { db } from "@/server/db";
 import type { Deps, GithubClient, GithubStats, GithubStatsResult } from "@/server/deps";
+import type { EmailMessage, EmailSender } from "@/server/email/sender";
 
 /** Default fixed clock for tests: Wednesday 2026-01-07 12:00 UTC. */
 export const TEST_NOW = new Date("2026-01-07T12:00:00.000Z");
@@ -41,10 +42,30 @@ export function fakeGithub(
   };
 }
 
-/** Deps with a fixed clock (TEST_NOW by default) and a fake GitHub client. */
-export function testDeps(options: { now?: Date; github?: GithubClient } = {}): Deps {
+/** An email sender that sends nothing and records every message. */
+export function recordingEmail(): EmailSender & { sent: EmailMessage[] } {
+  const sent: EmailMessage[] = [];
+  return {
+    sent,
+    send: async (message: EmailMessage) => {
+      sent.push(message);
+    },
+  };
+}
+
+/**
+ * Deps with a fixed clock (TEST_NOW by default), a fake GitHub client and a recording email
+ * sender (`email: null` = none configured). `defer` runs the task at once and is awaited by
+ * the service, so nothing is still running when a test ends.
+ */
+export function testDeps(options: { now?: Date; github?: GithubClient; email?: EmailSender | null } = {}): Deps {
   const now = options.now ?? TEST_NOW;
-  return { now: () => new Date(now), github: options.github ?? fakeGithub() };
+  return {
+    now: () => new Date(now),
+    github: options.github ?? fakeGithub(),
+    email: options.email === undefined ? recordingEmail() : options.email,
+    defer: (task) => task(),
+  };
 }
 
 type CreateUserOptions = Partial<Omit<Prisma.UserCreateInput, keyof StoredGateColumns>> & {

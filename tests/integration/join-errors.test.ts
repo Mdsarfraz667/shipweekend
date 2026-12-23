@@ -1,8 +1,9 @@
 import { Client } from "pg";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOIN_TX } from "@/config/join";
 import { db } from "@/server/db";
 import { acceptRequest, declineRequest, translateJoinDbError } from "@/server/services/join-requests";
+import { JoinAbort } from "@/server/services/team-lock";
 import { resetDb } from "../setup/reset-db";
 import { addMember, createIdeaWithTeam, createJoinRequest, createUser, testDeps } from "../factories";
 
@@ -62,10 +63,49 @@ describe("translateJoinDbError (real PostgreSQL errors)", () => {
     expect(translateJoinDbError(error)).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
   });
 
+  it("a statement that ran out of time (57014) → CONFLICT 'try again'", async () => {
+    const error = await caught(() =>
+      db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = 100`;
+        await tx.$queryRaw`SELECT 1 FROM pg_sleep(5)`;
+      }),
+    );
+    expect(translateJoinDbError(error)).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+  });
+
   it("returns null for unexpected errors so they are re-thrown, not hidden", async () => {
     const error = await caught(() => db.$queryRaw`SELECT 1/0`);
     expect(translateJoinDbError(error)).toBeNull();
     expect(translateJoinDbError(new Error("boom"))).toBeNull();
+  });
+});
+
+describe("logging of translated errors", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("logs the codes and the constraint, and no row value", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await createUser({ username: "taken-name" });
+    translateJoinDbError(await caught(() => createUser({ username: "taken-name" })));
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String(warn.mock.calls[0]?.[0]);
+    expect(line).not.toContain("taken-name");
+    expect(JSON.parse(line)).toMatchObject({
+      scope: "db",
+      fields: { prismaCode: "P2002", sqlState: "23505", constraint: "User_username_key", answer: "CONFLICT" },
+    });
+  });
+
+  it("logs nothing for a business abort or an unexpected error", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    translateJoinDbError(new JoinAbort({ code: "CONFLICT", message: "That role was just filled." }));
+    translateJoinDbError(new Error("boom"));
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

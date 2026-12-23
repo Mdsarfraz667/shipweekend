@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Client } from "pg";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -290,6 +291,42 @@ describe("POST /api/webhooks/github", () => {
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain(`href="${REPO}/pull/12"`);
+  });
+
+  it("logs accepted and refused deliveries with the reason and one request id each", async () => {
+    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    vi.stubEnv("NODE_ENV", "production");
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const accepted = delivery(pushBody(), { deliveryId: "delivery-1" });
+    accepted.headers.set("x-request-id", "request-0001");
+    await POST(accepted);
+    await POST(delivery(pushBody(), { signature: null }));
+    await POST(delivery(pushBody(), { deliveryId: "not valid!" }));
+    await POST(delivery("x".repeat(WEBHOOK_LIMITS.maxBodyBytes + 1)));
+
+    expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
+      { scope: "webhook", message: "delivery accepted", fields: { requestId: "request-0001", deliveryId: "delivery-1", event: "push", outcome: "recorded" } },
+    ]);
+    const refused = warn.mock.calls.map(([line]) => JSON.parse(String(line)).fields as { reason: string; requestId: string });
+    expect(refused.map((fields) => fields.reason)).toEqual(["missing or invalid signature", "invalid delivery id", "body too large"]);
+    expect(new Set(refused.map((fields) => fields.requestId)).size).toBe(3);
+  });
+
+  it("answers 503, not 400, when the team is locked, so the delivery can be sent again", async () => {
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query(`SELECT 1 FROM "Team" WHERE id = $1 FOR UPDATE`, [teamId]);
+      expect((await POST(delivery(pushBody()))).status).toBe(503);
+    } finally {
+      await holder.end();
+    }
+    expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("never logs the secret or the payload", async () => {

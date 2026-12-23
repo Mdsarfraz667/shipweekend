@@ -8,16 +8,18 @@
  * releases it and repeats the same call to show it works once the row is free.
  */
 import { Client } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOIN_TX } from "@/config/join";
 import { db } from "@/server/db";
 import type { Result } from "@/server/result";
 import { submitDemo } from "@/server/services/demos";
 import { closeIdea, updateIdea } from "@/server/services/ideas";
 import { rescheduleIdea } from "@/server/services/reschedule";
-import { updateTeamSettings } from "@/server/services/teams";
+import { confirmParticipation } from "@/server/services/participation";
+import { recordRepoEvent } from "@/server/services/repo-events";
+import { addTask, postUpdate, updateTeamSettings } from "@/server/services/teams";
 import { resetDb } from "../setup/reset-db";
-import { createIdeaWithTeam, createJoinRequest, createUser, startTeam, testDeps } from "../factories";
+import { addMember, createIdeaWithTeam, createJoinRequest, createUser, startTeam, testDeps } from "../factories";
 
 /** Slack on top of the lock timeout before a call counts as hanging. */
 const HANG_MARGIN_MS = 3_000;
@@ -161,6 +163,47 @@ describe("other writers of the Team row and the lock timeout", () => {
       expect(await callWhileLocked("Team", team.id, save)).toEqual(BUSY);
       expect((await db.team.findUniqueOrThrow({ where: { id: team.id } })).goal).toBe(team.goal);
       expect(await save()).toMatchObject({ ok: true, data: { goal: "Ship the list" } });
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("inserts that only point to the team, and the connection's lock timeout (D-031)", () => {
+  async function startedTeam() {
+    const { owner, idea, team, roleSlots } = await setup();
+    const mate = await createUser();
+    await addMember({ teamId: team.id, userId: mate.id, roleSlotId: roleSlots[0]!.id });
+    await startTeam(team.id);
+    const repoUrl = "https://github.com/example/my-demo";
+    await db.team.update({ where: { id: team.id }, data: { repoUrl } });
+    return { ownerId: owner.id, mateId: mate.id, teamId: team.id, repoUrl, weekendDate: idea.weekendDate };
+  }
+  type Started = Awaited<ReturnType<typeof startedTeam>>;
+  const event = { type: "PING", actorLogin: "ana-dev", branch: null, commitCount: null, commitMessage: null, prNumber: null, prTitle: null, url: null } as const;
+  const afterWeekend = (team: Started) => testDeps({ now: new Date(team.weekendDate.getTime() + 3 * 24 * 60 * 60 * 1000) });
+
+  it.each<[string, (team: Started) => Promise<Result<unknown>>, () => Promise<number>]>([
+    ["addTask", (t) => addTask(t.ownerId, { teamId: t.teamId, title: "Write the list" }, testDeps()), () => db.task.count()],
+    ["postUpdate", (t) => postUpdate(t.ownerId, { teamId: t.teamId, body: "Halfway" }, testDeps()), () => db.progressUpdate.count()],
+    [
+      "confirmParticipation",
+      (t) => confirmParticipation(t.ownerId, { teamId: t.teamId, subjectId: t.mateId, tookPart: true }, afterWeekend(t)),
+      () => db.participationConfirmation.count(),
+    ],
+    ["recordRepoEvent", (t) => recordRepoEvent({ deliveryId: "delivery-1", repoUrl: t.repoUrl, event }, testDeps()), () => db.repoEvent.count()],
+  ])(
+    "%s returns CONFLICT while the team stays locked, then saves",
+    async (_name, write, count) => {
+      const team = await startedTeam();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      expect(await callWhileLocked("Team", team.teamId, () => write(team))).toEqual(BUSY);
+      expect(await count()).toBe(0);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('sqlState="55P03"');
+      warn.mockRestore();
+
+      expect(await write(team)).toMatchObject({ ok: true });
+      expect(await count()).toBe(1);
     },
     TEST_TIMEOUT_MS,
   );

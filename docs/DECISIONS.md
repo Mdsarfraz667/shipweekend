@@ -515,9 +515,8 @@ nothing is changed, and the existing close form shows that message.
 Evidence: tests/integration/team-lock-timeout.test.ts holds the row from a second connection
 for longer than the timeout, then repeats the call once the row is free.
 
-Rejected: setting `lock_timeout` on the database role or the connection (one setting for
-everything, but migrations and the seed would get it too, and it is not visible in the
-code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
+Rejected: setting `lock_timeout` on the database role (migrations and the seed would get it
+too, and it is not visible in the code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
 save one indexed read).
 
 Known limits: inserts that point to a team (tasks, progress updates, participation
@@ -590,6 +589,168 @@ than a /64 (some providers give a /56) still gets one cap per /64. A change made
 rendered but before the first version arrived is not seen until the next change; when streams fail from
 the start that gap is about 3 seconds, or 10 when a proxy holds the stream back. Not tested
 on a real host that cuts connections.
+
+Correction (D-031): this record first also rejected a timeout on the connection because
+"migrations and the seed would get it too". That was wrong for the app's pool: both build
+their own client and never use `src/server/db.ts`. The pool now has a `lock_timeout`, which
+also covers what was a known limit here: inserts that point to a team (tasks, progress
+updates, participation confirmations, webhook events) wait for a key-share lock on the Team
+row, and now return the same CONFLICT.
+
+## D-031 Health endpoints, a small redacting logger, and dumps with `pg_dump`
+**Health.** `GET /health` runs `SELECT 1` through the app's own Prisma client and answers 200
+or 503 within 2 seconds (`src/config/health.ts`). It is public, so the body holds only the
+status, ok/fail per check and a timestamp; the reason goes to the log. Never cached. All
+probes share one running query and none starts another before it has ended, so `/health`
+holds at most one pooled connection. The connection limits below end a hung query, so after
+a hang the endpoint can need up to 26 seconds (12 for a connection, 14 for the query) to say
+"ok" again. The log gets a line when the state changes, and one a minute while it fails.
+
+`GET /health/live` never touches the database. A host that *restarts* instances on a failed
+check must use this one: with `/health`, a database outage would restart every healthy
+instance. Load balancers and uptime monitors use `/health`.
+
+**Connection limits** (`src/config/database.ts`, for the whole app). pg waits for ever by
+default: for a free connection, a lock, or a network that is gone.
+
+| Limit | Value | Why |
+|---|---|---|
+| `lock_timeout` | 5 s | The value `lockTeam` sets per transaction (D-028); SQLSTATE 55P03 |
+| `statement_timeout` | 12 s | Above two lock waits: a queued `FOR UPDATE` waits for its turn, then for the holder, up to 5 s each. SQLSTATE 57014, also answered with "try again" by `translateOrThrow` |
+| `query_timeout` (client) | 14 s | Only when the server or network is silent; pg drops the connection |
+| `idle_in_transaction_session_timeout` | 20 s | Above Prisma's own 15 s limit; frees locks of a dead process |
+| `connectionTimeoutMillis` | 12 s | Above Prisma's 10 s `maxWait`, so transactions still get P2028 |
+
+The three server settings are sent when the connection starts. **PgBouncer-style poolers
+refuse unknown start-up settings** unless told to ignore them, and in transaction mode would
+ignore them anyway: use the host's direct connection URL for `DATABASE_URL`, or test the
+pooled one first. Migrations and the seed build their own client and are not affected.
+
+`translateOrThrow` turns a database error into "try again" or "just filled" for the user. It
+now also logs each one at `warn` with the Prisma code, SQLSTATE and constraint, never a row
+value: otherwise an exhausted pool would look like "someone else is updating this team" to
+everybody and leave no trace.
+
+**Logger.** `src/lib/logger.ts`: levels, `LOG_LEVEL` (default `info`), one JSON object per
+line in production (`time`, `level`, `scope`, `message`, `fields`), a readable line
+elsewhere. ESLint `no-console` covers `src/` except that file. It is not `server-only`
+because the browser side of the live stream logs one warning through it.
+
+**What is redacted** (`src/lib/log-redact.ts`), in two ways:
+- by field name: cookies, authorization, tokens, secrets, passwords, sessions, signatures,
+  emails, bodies, payloads, API and access keys;
+- by value, in every string including error messages, error names and field names: the exact
+  values of the secret environment variables and the password inside a database URL, URLs
+  with credentials (also URL-encoded), GitHub tokens, Bearer/Basic values, JWTs, Auth.js
+  cookies, `sha256=` signatures, `access_token` and similar as `name=value` or JSON, OAuth
+  `code=`/`state=`, email addresses.
+
+The development format escapes control characters, so a value cannot fake a second line.
+
+Errors keep name, message, code, stack frames and an `Error` cause, nothing else. Prisma
+messages keep only their last paragraph, because the text before it quotes the query's
+arguments. Objects with a class (`Request`, `Headers`) are logged as their class name.
+
+**Where lines come from.** Webhook deliveries (accepted, or refused with the reason), failed
+sign-ins (the Auth.js `logger` option), failed gate checks, caught service errors, and
+everything uncaught through `onRequestError` in `src/instrumentation.ts`, without the query
+string or headers. Webhook, live stream and health lines carry a `requestId`: the host's
+`x-request-id` when it is a plain short token, else a new UUID. Server actions have none: it
+would need the proxy to set a header for every page.
+
+**Backups.** `scripts/backup.sh` and `scripts/restore.sh` wrap `pg_dump`/`pg_restore`; see
+`docs/BACKUP.md`. They read `BACKUP_DATABASE_URL` and `RESTORE_DATABASE_URL`, not
+`DATABASE_URL`, so an exported app variable can never become the target of a restore. Both
+refuse client tools whose major version is not the server's: pg_restore 17 and newer send
+`transaction_timeout`, which PostgreSQL 16 rejects (this failed on CI, where the runner has
+version 18), and a newer pg_dump writes files that pg_restore 16 cannot read. Both read the
+whole dump once, because `pg_restore --list` only looks at the start of the file.
+
+Rejected: pino or winston (a dependency, worker-thread transports and bundler settings for
+what is under 200 lines here); logging every request (the host already does); a separate
+connection for the health check (it would say "ok" while the app's own pool is unusable);
+wrapping `console` globally (it would change what libraries print).
+
+Known limits: **Next.js also prints uncaught errors itself**, as plain text and without our
+redaction, next to our JSON line; there is no supported way to switch that off. For a
+Prisma validation error (a wrong type reaching Prisma, so a bug in our own code) that text
+quotes the query's arguments. `errorFormat: "minimal"` does not help: it is already Prisma's
+default in production, and in 7.10 it still prints them. Our own line leaves them out. Redaction by
+pattern cannot recognise a secret with no known shape, or a user's text quoted in a database
+error, nor a database password shorter than 8 characters. In production builds, class names inside minified code are shortened (`"name":"w"`), so
+Auth.js errors also log their `type`. A refused webhook costs one log line per request, so a
+flood of them is limited only by rate limiting.
+
+## D-033 Join-request emails: sent after the commit through one interface, with signed unsubscribe links
+
+Join request received, accepted and declined are emailed as well as notified in the app.
+
+- **Interface.** `EmailSender` (`src/server/email/sender.ts`) has one method, `send(message)`,
+  and reaches the services as `deps.email`. `createEmailSender()` chooses it from
+  `EMAIL_PROVIDER`. Only the console sender exists; it writes a preview to the server log
+  (D-031) line by line, with the address masked. The logger hides the unsubscribe token there, and
+  that was kept: a way around the redaction is not worth a link to click in development. No
+  provider package was added.
+- **Production without a provider.** `deps.email` is null: emails are skipped and one warning is
+  logged per process. The console sender is refused there, because it would look like working
+  email and it prints message bodies; it also throws if it is ever run in production. An unknown provider name is also treated as "none".
+- **Who is emailed.** Exactly the users whose rows `notify()` writes for these three types. The
+  services put the same rows in a queue inside the transaction (`withRequestEmails` in
+  `src/server/email/request-emails.ts`). So bulk declines (role filled, idea closed, team
+  started) are emailed: the requester is waiting for an answer and it does not matter to them
+  which button caused it. There is one decline text, and it names those reasons.
+- **After the commit, best effort.** When the transaction has committed and returned ok,
+  `deps.defer` runs the sending with Next's `after()`, once the response is sent. The address and
+  the setting are read at that moment. Messages go one at a time; a failure is logged (event,
+  user id, error name, never the address) and the next one still goes. A send that has not
+  finished after 10 seconds (`SEND_TIMEOUT_MS`) counts as failed, so a provider that hangs cannot
+  hold up the rest. It is not cancelled, so it may still arrive.
+- **What can be lost.** If the process dies, is redeployed or reaches its time limit between the
+  commit and the send, or if the provider fails, that email is never sent. There is no retry. The
+  in-app notification is in the transaction, so the user still finds the answer in the app.
+- **Address.** `User.email`, as GitHub returned it at first sign-in. `emailVerified` is not
+  checked: the GitHub sign-in never sets it, so checking would block every email. A null address,
+  or one that is not a single plain address, is skipped. **It may be unverified:** when the GitHub
+  profile has no public email, Auth.js takes the primary entry from GitHub's `/user/emails` and
+  ignores its `verified` flag. So a user could make us email an address that is not theirs; the
+  unsubscribe link in it works for whoever receives it. Accepting only verified addresses means
+  replacing the provider's `userinfo.request` in `src/auth.ts`. That changes sign-in and cannot be
+  tested here without real GitHub, so it was left for when that is possible.
+- **Content.** Plain text only, so there is no HTML to escape. Control characters, line breaks
+  and invisible characters are removed from the idea title and username, and both are cut. The
+  actor is shown by GitHub username, not display name, because a display name can hold any text,
+  including a link. The requester's message is left out for the same reason. Links use `AUTH_URL`,
+  never the request's Host header.
+- **The title is not trusted either.** It is free text, and the owner can change it while requests
+  are pending and then close the idea, which would put any link in an email from our domain to
+  every requester. Mail clients turn plain text into links. So when `looksLikeLink` finds
+  `://`, `www.`, an address, an IPv4 address or a word ending like a domain (`word.tld`), the email
+  says "your idea" or "an idea" and only the linked page shows the title. "Node.js", "v2.0.1" and
+  "e.g." are shown. "Socket.io" and "ASP.NET" are not, because those are real domains. Breaking the
+  link up instead was rejected: mail clients differ in what they still recognise.
+- **One switch.** `User.emailNotifications` (default true, migration
+  `20261223192416_email_notifications`) covers all three emails. Three switches would be more
+  settings than three rare emails need.
+- **Unsubscribe link.** `/unsubscribe?token=<user id>.<HMAC-SHA-256>`. The key is derived from
+  `AUTH_SECRET` with HKDF for this purpose only, and signatures are compared with
+  `timingSafeEqual`. The token does not expire, since an old email must still work, and it can
+  only switch emails off. The GET page only reads, so a mail scanner that opens links changes
+  nothing. Its button posts to `/api/unsubscribe`, the same route the `List-Unsubscribe` and
+  `List-Unsubscribe-Post` headers name for one-click unsubscribe (RFC 8058). Repeating it is fine.
+
+Rejected: a durable outbox table with a worker (survives crashes and allows retries, but needs a
+scheduler, claiming, retry limits and clean-up, for an email that repeats what the app already
+shows; it is the next step if lost emails become a real problem, and `withRequestEmails` is the
+one place to change); sending inside the transaction (holds the Team lock during a network call,
+and can email about something that is then rolled back); awaiting the send in the action (the user
+waits for the provider); a random token stored per user (a column and a lookup, for nothing the
+signature does not give); unsubscribing on GET (scanners would do it).
+
+Known limits: a title can still mislead in words alone, without a link ("Your account is locked").
+No real provider has sent a message, so delivery, spam placement and the one-click
+headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
+already sent. The stored address is not refreshed when it changes on GitHub. `/api/unsubscribe`
+has no rate limit of its own.
 
 ## D-032 Playwright also runs on a production build; the test sign-in is a build-time choice
 

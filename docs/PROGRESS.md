@@ -495,6 +495,55 @@ are unmerged, and continue from there without redoing merged work.
   evaded; nothing was tested on a real host that cuts connections or in a real older
   browser; the polling endpoint and stream opens have no rate limit yet (follow-up after
   item 3).
+- 2026-12-24 04:25 — `main` after item 5: CI green, 269 Playwright passed / 4 skipped.
+- 2026-12-24 05:40 — Launch item 6 merged (feat/23-health-logging-backup, D-031).
+  `GET /health` runs `SELECT 1` with a 2 s limit and answers 200 or 503 with status,
+  per-check result and a timestamp only (probes share one query, so they hold at most one
+  connection); `GET /health/live` never touches the database. A small logger
+  (`src/lib/logger.ts`, no dependency) writes JSON lines in production and redacts by
+  field name and by value; all `console` calls in `src/` are replaced and ESLint
+  `no-console` keeps it so. `scripts/backup.sh`, `scripts/restore.sh` and `docs/BACKUP.md`
+  document dump and restore; the drill was run locally on seed data and the round trip
+  runs in CI. The app's pool now has limits (`src/config/database.ts`: lock 5 s,
+  statement 12 s, client query 14 s, idle in transaction 20 s, connection 12 s), which
+  closes follow-ups (a) and (b) from item 2: `addTask`, `postUpdate`, participation and
+  the webhook insert answer CONFLICT instead of hanging, and every database error that is
+  turned into a user message is logged with its codes. Security review (no critical or
+  high) asked for fixes, all done except one that was wrong (`errorFormat: "minimal"` is
+  already the default and does not hide query arguments; documented). The first CI run
+  failed on the backup round trip because the runner's PostgreSQL client tools were newer
+  than the 16 server; the scripts now require matching major versions and CI installs
+  `postgresql-client-16`. Branch CI with `main` merged in: 1120 Vitest tests,
+  273 Playwright passed / 4 skipped. Not verified: a connection pooler (PgBouncer-style
+  poolers may refuse the startup settings), a real half-open network, backups on real
+  data or on a schedule. Next still prints uncaught errors itself, unredacted, next to
+  our log line. On this loaded laptop the 12 s connection limit fired once during a
+  Playwright run (two tests failed, passed on rerun); it did not recur on CI.
+  `toggleTask` and `assignTask` are not wrapped and would answer 500 on a lock timeout.
+  Follow-up (c) from item 2 (owner check before the lock in `closeIdea`/`updateIdea`) is
+  still open.
+- 2026-12-24 02:57 (local time; the "05:40" on the entry above was a wrong clock, the
+  order of entries is right) — Launch item 7 merged (feat/25-email-notifications, D-033).
+  Emails for a join request received (to the idea's owner), accepted and declined (to the
+  requester) go through one `EmailSender` interface (`src/server/email/`). The only
+  sender is the console one for development: it logs a masked preview through the
+  redacting logger and refuses to run in production. With no provider configured
+  (`EMAIL_PROVIDER` unset) nothing is sent and the settings page says so. Sending happens
+  after the response, each send is given up after 10 s, and a failure never fails the
+  request (only the error's name is logged). `User.emailNotifications` (migration
+  `20261223192416_email_notifications`, default on) is the setting on the settings page;
+  every email carries a signed unsubscribe link (`/unsubscribe`, key derived from
+  `AUTH_SECRET`, so rotating that secret breaks old links). Titles that look like links
+  are replaced with neutral words, invisible characters are stripped. Security review
+  (no critical or high): five fixes done, one recorded and not fixed. Branch CI with
+  `main` merged in: 1253 Vitest tests, 279 Playwright passed / 4 skipped, 0 flaky.
+  Not verified: no real provider has ever sent a message, and sending through `after()`
+  was seen only in tests. Not fixed: when a GitHub profile has no public email, Auth.js
+  stores the account's primary address without checking that GitHub verified it (D-033);
+  fixing it means overriding the provider's user-info request, which cannot be tested
+  without real GitHub (B-001). A timed-out send is abandoned, not cancelled. In the
+  development preview the unsubscribe link is redacted, so it cannot be clicked. The
+  invalid-token rate limit on `/api/unsubscribe` waits for item 3.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
