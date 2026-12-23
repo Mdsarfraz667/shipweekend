@@ -447,3 +447,53 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-031 Health endpoints, a small redacting logger, and dumps with `pg_dump`
+**Health.** `GET /health` runs `SELECT 1` through the app's own Prisma client and answers 200
+or 503 within 2 seconds (`src/config/health.ts`). It is public, so the body holds only the
+status, ok/fail per check and a timestamp; the reason goes to the log. Never cached. Probes
+share one running query, so many probes or a hung database cost one pooled connection, not
+one each; after 30 seconds a hung query is given up on and a new one starts.
+
+`GET /health/live` never touches the database. A host that *restarts* instances on a failed
+check must use this one: with `/health`, a database outage would restart every healthy
+instance. Load balancers and uptime monitors use `/health`.
+
+**Logger.** `src/lib/logger.ts`: levels, `LOG_LEVEL` (default `info`), one JSON object per
+line in production (`time`, `level`, `scope`, `message`, `fields`), a readable line
+elsewhere. ESLint `no-console` covers `src/` except that file. It is not `server-only`
+because the browser side of the live stream logs one warning through it.
+
+**What is redacted** (`src/lib/log-redact.ts`), in two ways:
+- by field name: cookies, authorization, tokens, secrets, passwords, sessions, signatures,
+  emails, bodies, payloads, API keys;
+- by value, in every string including error messages: the exact values of the secret
+  environment variables, URLs with credentials, GitHub tokens, Bearer/Basic values, JWTs,
+  Auth.js cookies, `sha256=` signatures, OAuth `code`/`state`, email addresses.
+
+Errors keep name, message, code, stack frames and an `Error` cause, nothing else. Prisma
+messages keep only their last paragraph, because the text before it quotes the query's
+arguments. Objects with a class (`Request`, `Headers`) are logged as their class name.
+
+**Where lines come from.** Webhook deliveries (accepted, or refused with the reason), failed
+sign-ins (the Auth.js `logger` option), failed gate checks, caught service errors, and
+everything uncaught through `onRequestError` in `src/instrumentation.ts`, without the query
+string or headers. Webhook, live stream and health lines carry a `requestId`: the host's
+`x-request-id` when it is a plain short token, else a new UUID. Server actions have none: it
+would need the proxy to set a header for every page.
+
+**Backups.** `scripts/backup.sh` and `scripts/restore.sh` wrap `pg_dump`/`pg_restore`; see
+`docs/BACKUP.md`. They read `BACKUP_DATABASE_URL` and `RESTORE_DATABASE_URL`, not
+`DATABASE_URL`, so an exported app variable can never become the target of a restore.
+
+Rejected: pino or winston (a dependency, worker-thread transports and bundler settings for
+what is about 150 lines here); logging every request (the host already does); a separate
+connection for the health check (it would say "ok" while the app's own pool is unusable);
+wrapping `console` globally (it would change what libraries print).
+
+Known limits: **Next.js also prints uncaught errors itself**, as plain text and without our
+redaction, next to our JSON line; there is no supported way to switch that off. Redaction by
+pattern cannot recognise a secret with no known shape, or a user's text quoted in a database
+error. In production builds, class names inside minified code are shortened (`"name":"w"`), so
+Auth.js errors also log their `type`. A refused webhook costs one log line per request, so a
+flood of them is limited only by rate limiting.
