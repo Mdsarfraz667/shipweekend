@@ -292,6 +292,8 @@ request per keystroke and focus/announcement problems; the GET form works withou
 
 ## D-024 GitHub webhook: one app secret, signature before parsing, matched by repository
 
+*Superseded in part by D-034: each team now has its own webhook URL and secret.*
+
 F-16 adds `POST /api/webhooks/github` and one table, `RepoEvent` (teamId, deliveryId,
 type enum PING / PUSH / PULL_REQUEST_OPENED / PULL_REQUEST_MERGED / PULL_REQUEST_CLOSED,
 actorLogin, branch?, commitCount?, commitMessage?, prNumber?, prTitle?, url?, occurredAt,
@@ -865,3 +867,62 @@ No real provider has sent a message, so delivery, spam placement and the one-cli
 headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
 already sent. The stored address is not refreshed when it changes on GitHub. Wrong tokens
 are limited per address, valid ones are not (D-030).
+
+## D-034 Webhook: a URL and a derived secret per team
+
+**What was wrong.** D-024 used one secret for all teams and handed it to every owner who connected
+a repository. It then chose the team from the repository named in the payload, which the sender
+writes. So any owner with the secret, or anyone it leaked to, could sign a payload naming another
+team's repository and put false activity on that team's page: a person, a branch, a commit message
+or pull request title and a github.com link. D-024 says "the repository match already stops a
+holder of the app secret from writing into another team's list". That is wrong: repository links
+are public on the team page, so the match stops nobody. This was possible from the
+merge of F-16 (1a7f776, 23 December 2026) until this change. The app was not deployed in that time
+and no real webhook was ever installed, so nobody was affected.
+
+**Now.**
+- **URL per team:** `POST /api/webhooks/github/<team id>`. The team comes from the URL, not from
+  the payload.
+- **Secret per team, never stored:** HKDF-SHA-256 of `GITHUB_WEBHOOK_SECRET` with the info string
+  `shipweekend/webhook/team/v1:<team id>`, 32 bytes as hex (`src/lib/webhook-secret.ts`). The id
+  comes after a fixed prefix and its format is checked, so two ids cannot give the same key. The
+  keys for unsubscribe links (D-033) and rate-limit addresses (D-030) use other info strings and
+  start from `AUTH_SECRET`; a test compares all three from the same input.
+- **The app secret is key material only.** It is shown to nobody and accepted as a signature key
+  nowhere.
+- **Order of checks:** rate limit (429) → app secret configured (503) → team id has a possible
+  format (401) → size (413) → signature with that team's secret (401) → event (204) → delivery id,
+  JSON and Zod (400) → the team exists, is STARTED or SHIPPED, and the payload names its saved
+  repository (else 202) → insert for that team (201, or 200 for a replay).
+- **Unknown teams look like wrong signatures.** A key can be derived for any id, so the route checks
+  the signature without asking whether the team exists. A malformed id gets the same 401. Apart from
+  the rate-limit counter, nothing touches the database before the signature is verified.
+- **The repository must still match.** It keeps activity from an old or mistaken webhook off the
+  page after the link changes. It is no longer what separates teams.
+- **The old address was removed** (404) instead of answering 410. No webhook was ever installed, so
+  there is nobody to tell, and a route that does nothing would have to be kept and limited.
+- **A shared repository** needs one webhook per team; GitHub allows several. One delivery writes to
+  one team. The unique key stays `(deliveryId, teamId)`: the sender chooses the delivery id, so with
+  `deliveryId` alone one team could use up an id and block another team's row.
+
+**How the owner gets the secret.** The page shows the URL and a "Show webhook secret" button. The
+button calls a server action that checks the session, validates the id, checks ownership in the
+database and counts against a limit of 20 an hour per user (`webhook-secret`). The secret is only in
+that answer (`no-store`) and in the open tab, not in the HTML of a page view. It is not logged, and
+the logger hides the field `webhookSecret` by name.
+
+Rejected: a random secret per team in the database (it allows rotation for one team, but needs a
+migration, encryption at rest and a second key to manage, and it would be in every backup);
+one app secret plus the team id in the URL (any owner could still sign for any team); showing the
+secret in the page (it would be in every page view, in browser caches and in screenshots).
+
+Known limits:
+- **No rotation for one team.** The secret always follows from the app secret and the team id. If one
+  leaks, the only remedy is to change `GITHUB_WEBHOOK_SECRET`, which changes the secret of **every**
+  team at once: each owner must copy the new one into GitHub, and deliveries get 401 until then.
+- **The app secret must be random** (`openssl rand -hex 32`). An owner knows one derived value and
+  could test guesses against it offline. The 16-character minimum does not make a phrase safe. A value
+  that was ever given to an owner under D-024 must be replaced, because it now yields every secret.
+- **An owner can still forge activity on their own team's page**, because they know their own secret.
+  Any webhook secret that the owner sets up has this limit. Repo activity is information, not proof.
+- No real GitHub delivery has been received yet.

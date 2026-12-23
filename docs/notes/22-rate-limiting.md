@@ -83,6 +83,7 @@ same protection as in the table above.
 | `saveEmailPreference` (added after the audit, D-033) | none, on purpose | — | — |
 | `postUpdateAction` | 30 per hour, members only | user (`post-update`) | Message (`role="alert"`) |
 | `addTaskAction` | 60 per hour, members only | user (`add-task`) | Message (`role="alert"`) |
+| `revealWebhookSecretAction` (added after the audit, D-034) | 20 per hour, team owners only | user (`webhook-secret`) | Message (`role="alert"`) |
 | `updateTeamSettingsAction`, `startTeamAction`, `toggleTaskAction`, `assignTaskAction` | unchanged | — | — |
 | `submitDemoAction`, `confirmParticipationAction` | unchanged | — | — |
 | `markNotificationReadAction`, `markAllNotificationsReadAction` | unchanged | — | — |
@@ -91,7 +92,7 @@ same protection as in the table above.
 
 | Entry point | Limit | Key | Response when limited |
 |---|---|---|---|
-| `POST /api/webhooks/github` | 300 per min, before anything else | address (`webhook`) | 429, JSON |
+| `POST /api/webhooks/github/<team id>` (one URL per team since D-034; all share the budget of the address) | 300 per min, before anything else | address (`webhook`) | 429, JSON |
 | `GET /api/teams/[id]/live` | 30 per min per user, 150 per min per address, in memory per process; plus the cap on open streams (D-029) | user or address (`live-stream-*`) | 429, JSON; the page polls after three tries |
 | `GET /api/teams/[id]/live/version` (added after the audit, D-029) | 60 per min per user, 300 per min per address, in memory per process | user or address (`live-poll-*`) | 429, JSON; the page waits for its next poll |
 | `POST /api/unsubscribe`, `/unsubscribe` page | wrong tokens only: 60 per 10 min together, in memory per process; valid tokens none, on purpose | address (`unsubscribe-invalid`) | 429, plain text; the page shows the message with status 200 |
