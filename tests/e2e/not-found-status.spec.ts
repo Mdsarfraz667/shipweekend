@@ -15,6 +15,9 @@ const UNKNOWN_PAGES = [
   { kind: "profile", path: "/u/no-such-developer", heading: "No developer with that username" },
 ] as const;
 
+/** No row can have these ids; the first one made PostgreSQL fail before it was refused early. */
+const MALFORMED_IDS = ["%00", "a".repeat(300), "a.b%20c"] as const;
+
 const IDEA_NOT_FOUND = "We could not find that idea";
 
 async function expectNotFound(page: Page, path: string, heading: string): Promise<void> {
@@ -43,6 +46,13 @@ async function seedDemoWithStatus(db: Pool, status: TeamStatus) {
 for (const { kind, path, heading } of UNKNOWN_PAGES) {
   test(`signed out: an unknown ${kind} answers 404 with its not-found page`, async ({ page }) => {
     await expectNotFound(page, path, heading);
+  });
+}
+
+for (const { kind, path, heading } of UNKNOWN_PAGES) {
+  test(`signed out: a malformed ${kind} id answers 404 with its not-found page`, async ({ page }) => {
+    const base = path.slice(0, path.lastIndexOf("/"));
+    for (const id of MALFORMED_IDS) await expectNotFound(page, `${base}/${id}`, heading);
   });
 }
 
@@ -89,5 +99,17 @@ test("idea edit, signed out: known and unknown ideas both go to sign-in", async 
     const response = await request.get(`/ideas/${id}/edit`, { maxRedirects: 0 });
     expect(response.status(), id).toBe(307);
     expect(response.headers().location).toContain("/signin?callbackUrl=");
+  }
+});
+
+// The proxy only looks for a session cookie, so these requests get past it to the layout.
+test("idea edit, invalid session cookie: known and unknown ideas both go to sign-in", async ({ request, db }) => {
+  const seeded = await seedDemoWithStatus(db, "FORMING");
+  for (const id of [seeded.ideaId, "does-not-exist"]) {
+    const path = `/ideas/${id}/edit`;
+    const headers = { cookie: "authjs.session-token=not-a-valid-token" };
+    const response = await request.get(path, { maxRedirects: 0, headers });
+    expect(response.status(), id).toBe(307);
+    expect(response.headers().location).toBe(`/signin?callbackUrl=${encodeURIComponent(path)}`);
   }
 });
