@@ -17,74 +17,88 @@ export type TeamStreamOptions = {
 
 const encoder = new TextEncoder();
 
-/**
- * The SSE body of GET /api/teams/[id]/live (F-17, D-025). Sends the first version, then
- * checks every `checkIntervalMs` (the next check is scheduled only after the previous one
- * finished, so slow queries never pile up) and sends a new version only when it changed.
- * Ends itself after `maxDurationMs`, when the team disappears, or after a failed check.
- * Every timer and listener is released on any of those, and on abort or cancel.
- */
-export function createTeamLiveStream(options: TeamStreamOptions): ReadableStream<Uint8Array> {
-  const { limits, signal } = options;
-  let lastVersion = options.firstVersion;
-  let closed = false;
-  let checkTimer: ReturnType<typeof setTimeout> | undefined;
-  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-  let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
+/** The state of one open stream: its timers, the last version sent, and its controller. */
+class TeamLiveStreamState {
+  private lastVersion: string;
+  private closed = false;
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
+  private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  private deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  private controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  private readonly onAbort = () => this.finish();
 
-  function release(): void {
-    closed = true;
-    clearTimeout(checkTimer);
-    clearInterval(heartbeatTimer);
-    clearTimeout(deadlineTimer);
-    signal.removeEventListener("abort", finish);
+  constructor(private readonly options: TeamStreamOptions) {
+    this.lastVersion = options.firstVersion;
   }
 
-  function finish(): void {
-    if (closed) return;
-    release();
+  start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+    const { limits, signal } = this.options;
+    this.controller = controller;
+    if (signal.aborted) return this.finish();
+    signal.addEventListener("abort", this.onAbort, { once: true });
+    this.send(sseRetry(limits.retryMs));
+    this.send(sseVersionEvent(this.lastVersion));
+    this.scheduleCheck();
+    this.heartbeatTimer = setInterval(() => this.send(sseComment("heartbeat")), limits.heartbeatMs);
+    this.deadlineTimer = setTimeout(() => this.finish(), limits.maxDurationMs);
+  }
+
+  /** Stops every timer and listener. Safe to call more than once. */
+  release(): void {
+    this.closed = true;
+    clearTimeout(this.checkTimer);
+    clearInterval(this.heartbeatTimer);
+    clearTimeout(this.deadlineTimer);
+    this.options.signal.removeEventListener("abort", this.onAbort);
+  }
+
+  private finish(): void {
+    if (this.closed) return;
+    this.release();
     try {
-      controllerRef?.close();
+      this.controller?.close();
     } catch {
       // Already closed or errored by the runtime after a disconnect: nothing left to release.
     }
   }
 
-  function send(text: string): void {
-    if (!closed) controllerRef?.enqueue(encoder.encode(text));
+  private send(text: string): void {
+    if (!this.closed) this.controller?.enqueue(encoder.encode(text));
   }
 
-  async function check(): Promise<void> {
+  /** The next check is planned only after the previous one finished: no pile-up. */
+  private scheduleCheck(): void {
+    this.checkTimer = setTimeout(() => void this.check(), this.options.limits.checkIntervalMs);
+  }
+
+  private async check(): Promise<void> {
     try {
-      const version = await options.loadVersion();
-      if (closed) return;
-      if (version === null) return finish();
-      if (version !== lastVersion) {
-        lastVersion = version;
-        send(sseVersionEvent(version));
+      const version = await this.options.loadVersion();
+      if (this.closed) return;
+      if (version === null) return this.finish();
+      if (version !== this.lastVersion) {
+        this.lastVersion = version;
+        this.send(sseVersionEvent(version));
       }
-      checkTimer = setTimeout(check, limits.checkIntervalMs);
+      this.scheduleCheck();
     } catch (error) {
-      if (closed) return;
-      options.onError(error);
-      finish();
+      if (this.closed) return;
+      this.options.onError(error);
+      this.finish();
     }
   }
+}
 
+/**
+ * The SSE body of GET /api/teams/[id]/live (F-17, D-025). Sends the first version, then
+ * checks every `checkIntervalMs` and sends a new version only when it changed.
+ * Ends itself after `maxDurationMs`, when the team disappears, or after a failed check.
+ * Every timer and listener is released on any of those, and on abort or cancel.
+ */
+export function createTeamLiveStream(options: TeamStreamOptions): ReadableStream<Uint8Array> {
+  const state = new TeamLiveStreamState(options);
   return new ReadableStream<Uint8Array>({
-    start(controller) {
-      controllerRef = controller;
-      if (signal.aborted) return finish();
-      signal.addEventListener("abort", finish, { once: true });
-      send(sseRetry(limits.retryMs));
-      send(sseVersionEvent(lastVersion));
-      checkTimer = setTimeout(check, limits.checkIntervalMs);
-      heartbeatTimer = setInterval(() => send(sseComment("heartbeat")), limits.heartbeatMs);
-      deadlineTimer = setTimeout(finish, limits.maxDurationMs);
-    },
-    cancel() {
-      release();
-    },
+    start: (controller) => state.start(controller),
+    cancel: () => state.release(),
   });
 }

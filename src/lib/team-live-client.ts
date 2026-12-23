@@ -38,20 +38,26 @@ export type ConnectOptions = {
 /** The server sends 32 lowercase hex characters; anything else is ignored. */
 const versionSchema = z.string().regex(/^[0-9a-f]{32}$/);
 
+/**
+ * The version to keep after a message, and whether the page must refresh. Null when the
+ * message is not a version (it is then ignored). The first version never refreshes.
+ */
+export function acceptVersion(previous: string | null, data: string): { version: string; changed: boolean } | null {
+  const parsed = versionSchema.safeParse(data);
+  if (!parsed.success) return null;
+  return { version: parsed.data, changed: previous !== null && previous !== parsed.data };
+}
+
 export function connectTeamLive(options: ConnectOptions): { stop: () => void } {
   let source: LiveSource | null = null;
   let lastVersion: string | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   function onVersion(data: string): void {
-    const parsed = versionSchema.safeParse(data);
-    if (!parsed.success) {
-      console.warn("[live] ignored an unexpected message from the live stream");
-      return;
-    }
-    const previous = lastVersion;
-    lastVersion = parsed.data;
-    if (previous !== null && previous !== parsed.data) options.onChange();
+    const accepted = acceptVersion(lastVersion, data);
+    if (!accepted) return console.warn("[live] ignored an unexpected message from the live stream");
+    lastVersion = accepted.version;
+    if (accepted.changed) options.onChange();
   }
 
   function onError(failed: LiveSource): void {
@@ -88,12 +94,7 @@ export function connectTeamLive(options: ConnectOptions): { stop: () => void } {
   const unsubscribe = options.visibility.subscribe(onVisibility);
   onVisibility();
 
-  return {
-    stop() {
-      unsubscribe();
-      close();
-    },
-  };
+  return { stop: () => [unsubscribe, close].forEach((step) => step()) };
 }
 
 /** Wraps the browser's EventSource. */
