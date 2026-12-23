@@ -74,10 +74,10 @@ section 11 after every change here.
 |---|---|---|---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection of the app, the build and `pnpm db:*` | `postgresql://<user>:<password>@<host>:5432/<database>?sslmode=verify-full` | Missing: `pnpm build` fails; `next start` starts, but every page and `/health` answer 500 while `/health/live` answers 200; `pnpm db:deploy` fails with "Connection url is empty". Unreachable: `/health` answers 503 | Build and run |
 | `AUTH_SECRET` | Yes | Encrypts the session cookie. Keys for unsubscribe links and for stored client addresses are derived from it | output of `openssl rand -base64 32` | Missing: the app starts and public pages work, but nobody can sign in; `/api/auth/*` answers 500 and the log says `MissingSecret`. A short or weak value is **not** detected | Run |
-| `AUTH_URL` | Yes | The public address. Used for the OAuth callback, for links in emails and for the payload URL shown to team owners. `https://` turns on Secure cookies | `https://<your-domain>` (no path) | Missing: sign-in fails, the log says `UntrustedHost`. Without `https://` in front: pages answer 500 "Invalid URL". With a path: `/api/auth/*` answers 400. With `http://`: cookies are not Secure | Run |
+| `AUTH_URL` | Yes | The public address. Used for the OAuth callback, for links in emails and for the webhook payload URL shown to team owners. `https://` turns on Secure cookies | `https://<your-domain>` (no path) | Missing: sign-in fails, the log says `UntrustedHost`. Without `https://` in front: pages answer 500 "Invalid URL". With a path: `/api/auth/*` answers 400. With `http://`: cookies are not Secure | Run |
 | `AUTH_GITHUB_ID` | Yes | Client ID of the production OAuth app | text from GitHub | Missing: no error at start; the browser is sent to GitHub with `client_id=undefined` | Run |
 | `AUTH_GITHUB_SECRET` | Yes | Client secret of the production OAuth app | text from GitHub | Missing or wrong: not detected at start. GitHub should refuse the last step of sign-in (not verified) | Run |
-| `GITHUB_WEBHOOK_SECRET` | For repo activity | Checks the signature of GitHub's webhook calls | output of `openssl rand -hex 32` | Missing or shorter than 16 characters: the webhook answers 503 and team owners read "Webhook secret is not configured on this server" | Run |
+| `GITHUB_WEBHOOK_SECRET` | For repo activity | The value from which every team's webhook secret is calculated (section 4). Give it to nobody | output of `openssl rand -hex 32` | Missing or shorter than 16 characters: the webhook answers 503 and team owners read "Webhook secret is not configured on this server". A weak value is **not** detected | Run |
 | `TRUSTED_PROXY_HOPS` | If not 1 | How many of your proxies add an address to `X-Forwarded-For` (section 7) | `1` | Missing or empty: 1. Not a whole number from 1 to 10: an error is printed and **every** request answers 500, health checks too. A wrong number in that range is not detected | Run |
 | `LOG_LEVEL` | No | Least severe log line to write | `debug`, `info`, `warn` or `error` | Missing or unknown: `info`, without a message | Run |
 | `EMAIL_PROVIDER` | No | Chooses the email sender. None exists for production yet (section 9) | leave unset | Any value in production: no email is sent, one warning is logged | Run |
@@ -162,52 +162,74 @@ A webhook is a call that GitHub makes to your site when something happens in a r
 fills "Repo activity" on a team's page with pushes and pull requests. It is optional; without it
 the rest of the app works.
 
-**Address:** `https://<your-domain>/api/webhooks/github` (POST only).
+Each team has its own address and its own secret (D-034):
 
-### Set the secret
+| | Who has it | What it is |
+|---|---|---|
+| `GITHUB_WEBHOOK_SECRET` | Only you, on the server | The app-wide value from which every team's secret is calculated |
+| The team's secret | The owner of that team | 64 characters, calculated from the value above and the team id. Not stored |
+
+**Address of a team:** `https://<your-domain>/api/webhooks/github/<team id>` (POST only). The team id is
+the last part of the team page's address, `/teams/<team id>`. The older address without a team id
+answers 404.
+
+### Set the app-wide value
 
 ```bash
 openssl rand -hex 32
 ```
 
-Put the output into `GITHUB_WEBHOOK_SECRET` and restart the app. The same value goes into the
-"Secret" field of each repository's webhook.
+Put the output into `GITHUB_WEBHOOK_SECRET` and restart the app.
 
-**There is one secret for the whole site, and every team owner who connects a repository needs it.**
-The app never shows it, so you must give it to them privately. Whoever has it can sign a call that
-names any repository, so they could put false activity on another team's page. They cannot read
-anything or change anything else with it. Give it only to people you trust, or leave the feature
-off by not setting the variable.
+- **Give this value to nobody and never paste it into GitHub.** Whoever has it can calculate the
+  secret of every team. As a webhook secret it does not work: such calls answer 401.
+- **Use the long random output, not a phrase.** The app accepts any 16 characters and cannot tell a
+  weak value. But every owner knows one secret calculated from it, and can test guesses on their own
+  computer without you noticing. A guessable value would give them the secrets of all teams.
+- **Replace a value that was ever shared**, also one given to a team owner under the older design.
+  See "Change the secret" below.
+- `AUTH_URL` must be the public `https://` address: the payload URL shown to owners is built from it.
+  When it is missing or not a web address, owners see `<this site's address>` in its place.
 
 ### Add the webhook in a repository
 
-The team owner first saves the repository link on the team page. Then, on GitHub: repository →
-Settings → Webhooks → Add webhook.
+The team's owner does this; you do not need to send them anything.
+
+1. On the team page, under Links, save the repository link. The block "Connect repo activity" then
+   shows the payload URL. Only the owner sees this block.
+2. Press "Show webhook secret" and copy the secret. The app checks on the server that this person is
+   the owner. It shows the secret at most 20 times an hour per user.
+3. On GitHub: repository → Settings → Webhooks → Add webhook:
 
 | Field | Value |
 |---|---|
-| Payload URL | `https://<your-domain>/api/webhooks/github` |
+| Payload URL | copied from the block: `https://<your-domain>/api/webhooks/github/<team id>` |
 | Content type | `application/json` (the other type answers 400) |
-| Secret | the value of `GITHUB_WEBHOOK_SECRET` |
+| Secret | the team's secret from step 2 |
 | Events | "Let me select individual events": **Pushes** and **Pull requests** only |
 
-GitHub also sends a `ping` when the webhook is created.
+GitHub also sends a `ping` when the webhook is created. Two teams that share a repository each add
+their own webhook.
 
 ### What the endpoint answers
 
 | Answer | Meaning |
 |---|---|
 | 201 `recorded` | Stored and shown on the team page |
-| 200 `duplicate` | This delivery was stored before |
-| 202 `ignored` | Signature correct, but no **started** team has this repository link |
+| 200 `duplicate` | This team already has this delivery |
+| 202 `ignored` | Signature correct, but the team has not **started**, its saved repository link is another one, or the team no longer exists |
 | 204 | An event or action the app does not show, for example a tag |
-| 400 | Not the JSON that GitHub sends for this event |
-| 401 | Signature missing or wrong: the two secrets differ |
+| 400 | Not the JSON that GitHub sends for this event, or no valid delivery id |
+| 401 | Signature missing or wrong: another secret than this team's, or a wrong team id in the address |
+| 404 | The address has no team id |
+| 405 | Not a POST |
 | 413 | Body above 1 MB |
 | 429 | More than 300 calls in a minute from one address; see the `Retry-After` header |
 | 500 | Unexpected error; see the log |
 | 503 `Webhook is not configured.` | `GITHUB_WEBHOOK_SECRET` is missing or shorter than 16 characters |
 | 503 `Busy. Please redeliver.` | The database was busy. Use "Redeliver" |
+
+An unknown team id answers 401 like a wrong secret, so the address does not reveal which teams exist.
 
 ### Test it
 
@@ -216,18 +238,27 @@ first time, or 200 `duplicate` if GitHub sends the same delivery id again (not v
 healthy too if the team has not started. The log has a line with `"scope":"webhook"` and
 `delivery accepted`.
 
-No real GitHub delivery has ever been received. The answers above were seen with calls that we
-signed ourselves, except 413, 500 and "Busy", which were read in the code. GitHub does not send a
-failed delivery again by itself (D-030).
+**No real GitHub delivery has ever been received.** The answers above were seen on a local production
+build with calls that we signed ourselves, except 500 and "Busy", which only the automated tests cover.
+GitHub does not send a failed delivery again by itself (D-030).
 
 ### Change the secret
 
-The app knows only one secret at a time, so deliveries between steps 2 and 3 answer 401.
+A new `GITHUB_WEBHOOK_SECRET` changes the secret of **every** team at once. One team's secret cannot be
+changed alone, so do this also when a single team's secret has leaked. Until an owner has done step 3,
+that team's deliveries answer 401.
 
-1. Generate a new value.
-2. Set `GITHUB_WEBHOOK_SECRET` and restart the app.
-3. Put the new value into **every** connected repository's webhook.
-4. Redeliver what failed in between.
+1. Generate a new value with `openssl rand -hex 32`.
+2. Set `GITHUB_WEBHOOK_SECRET` and restart the app. Tell all owners who connected a repository; the app
+   does not tell them.
+3. Each owner opens the team page, presses "Show webhook secret" and pastes the new secret into the
+   webhook on GitHub. The address stays the same.
+4. Each owner redelivers what failed in between.
+
+### What the secret does not prove
+
+An owner knows the secret of their own team, so they can put invented activity on **their own** team's
+page. Treat repo activity as information, not proof. A team's secret does not work for another team.
 
 ## 5. Database
 
@@ -416,14 +447,14 @@ that list were written by **your** proxies.
   the app's port to the outside, or start it with `-H 127.0.0.1` when the proxy is on the same
   machine.
 
-**Check the number.** Every call to the webhook address is counted per client address, also when it
-is refused. From two different networks run:
+**Check the number.** Every call to a webhook address is counted per client address, also when it is
+refused. The team id `test` below does not need to exist. From two different networks run:
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" -X POST https://<your-domain>/api/webhooks/github
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://<your-domain>/api/webhooks/github/test
 ```
 
-(401, or 503 without a webhook secret.) Within a minute, in the database:
+(401, or 503 without `GITHUB_WEBHOOK_SECRET`.) Within a minute, in the database:
 
 ```sql
 SELECT key, count FROM "RateLimit" WHERE key LIKE 'webhook:%';
@@ -433,7 +464,7 @@ Two networks must give **two** rows. One row means the number is too low. Then s
 from one of the networks:
 
 ```bash
-curl -s -o /dev/null -X POST -H "X-Forwarded-For: 203.0.113.55" https://<your-domain>/api/webhooks/github
+curl -s -o /dev/null -X POST -H "X-Forwarded-For: 203.0.113.55" https://<your-domain>/api/webhooks/github/test
 ```
 
 An existing row must go up. A **new** row means the number is too high, or the proxy does not add the
@@ -457,8 +488,8 @@ Not tested. What the code says:
 - Limits counted in memory apply per process: 4 open streams per user, 20 per address of signed-out
   visitors, the live-page limits and the limit on wrong unsubscribe links. With three processes the
   real limit is up to three times as high.
-- The limits in PostgreSQL are shared: sign-in, ideas, join requests, gate checks, updates, tasks and
-  the webhook. They use each server's clock, so keep the clocks in sync (NTP).
+- The limits in PostgreSQL are shared: sign-in, ideas, join requests, gate checks, updates, tasks,
+  showing a webhook secret, and the webhook itself. They use each server's clock, so keep the clocks in sync (NTP).
 - No sticky sessions are needed: the session is in the cookie.
 
 All limits: README, "Rate limits". A flood of requests must be stopped at the proxy or CDN.
@@ -502,10 +533,10 @@ long you keep them. Your log system must also accept lines that are not JSON.
 |---|---|
 | 503 from `/health`, or `"scope":"health"` | The database does not answer |
 | `"scope":"rate-limit"`, `refusing calls` | A limit was reached. If the rule is `sign-in-start` on a quiet day, check `TRUSTED_PROXY_HOPS` first. At most one line per rule per minute; `skipped` counts the rest |
-| `"scope":"rate-limit"`, `check failed` | The limiter could not use the database. Sign-in and the webhook then stay open without a limit; posting and joining are refused |
+| `"scope":"rate-limit"`, `check failed` | The limiter could not use the database. Sign-in and the webhook then stay open without a limit; posting, joining and showing a webhook secret are refused |
 | `"scope":"auth"`, level `error` | Sign-in fails. `MissingSecret` or `UntrustedHost` means a missing variable |
 | `"scope":"server"`, `uncaught request error` | A fault in the app |
-| `"scope":"webhook"`, many `delivery refused` | A wrong secret, or somebody trying |
+| `"scope":"webhook"`, many `delivery refused` | A wrong secret, owners who have not copied a new one, or somebody trying |
 
 ## 9. Email
 
@@ -602,7 +633,12 @@ In this order. Do not go on when a result differs.
 
 **Webhook** (if used)
 
-- [ ] A repository of a started team is connected and GitHub's ping shows 201.
+- [ ] `GITHUB_WEBHOOK_SECRET` is fresh output of `openssl rand -hex 32` that was never given to anybody.
+- [ ] As the owner of a started team, the payload URL on the team page starts with `https://<your-domain>/`
+      and ends with the team id.
+- [ ] "Show webhook secret" shows 64 characters. This is **not** the value of `GITHUB_WEBHOOK_SECRET`.
+- [ ] The webhook is added on GitHub with that address and secret, and GitHub's ping shows 201. This has
+      never been done before.
 - [ ] A push appears under "Repo activity".
 
 **Operate**
@@ -647,7 +683,8 @@ new database and switch `DATABASE_URL` ([BACKUP.md](BACKUP.md), "Restore").
 **Known limits:**
 
 - Wrong sign-in settings are not detected at start and not shown by `/health`.
-- One webhook secret for all teams (section 4).
+- The webhook secret of one team cannot be changed alone, and an owner can invent activity on their own
+  team's page (section 4).
 - Sessions cannot be ended one by one.
 - Search and public pages have no rate limit ([notes/22-rate-limiting.md](notes/22-rate-limiting.md)).
 - Emails and gate checks that run when a process is killed are lost.
