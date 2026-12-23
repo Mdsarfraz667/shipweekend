@@ -5,12 +5,16 @@ import { Card } from "@/components/ui";
 import { DemoSlot } from "@/components/teams/demo-slot";
 import { MembersList } from "@/components/teams/members-list";
 import { ParticipationSlot } from "@/components/teams/participation-slot";
+import { RepoActivitySection, type WebhookSetup } from "@/components/teams/repo-activity";
 import { GoalSection, LinksSection } from "@/components/teams/plan-section";
 import { TeamHeader } from "@/components/teams/team-header";
 import { TasksSection, UpdatesSection } from "@/components/teams/work-sections";
 import { getCurrentUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
+import { getRepoEvents } from "@/server/queries/repo-events";
 import { getTeamPage } from "@/server/queries/teams";
+import { appOrigin, githubWebhookSecret } from "@/config/env";
+import { GITHUB_WEBHOOK_PATH } from "@/config/webhooks";
 
 /** One query per request, shared by generateMetadata and the page. */
 const loadTeamPage = cache(async (teamId: string) => {
@@ -30,6 +34,13 @@ export default async function TeamPage({ params }: PageProps<"/teams/[id]">) {
   if (!page) notFound();
 
   const { team, idea, members, tasks, updates, viewer } = page;
+  const repoEvents = await getRepoEvents(team.id);
+  // Only whether a secret exists reaches the page, never the value.
+  const origin = appOrigin();
+  const webhook: WebhookSetup = {
+    payloadUrl: origin ? `${origin}${GITHUB_WEBHOOK_PATH}` : null,
+    secretConfigured: githubWebhookSecret() !== null,
+  };
 
   return (
     <div className="space-y-8">
@@ -60,13 +71,16 @@ export default async function TeamPage({ params }: PageProps<"/teams/[id]">) {
           <Card>
             <UpdatesSection teamId={team.id} updates={updates} isMember={viewer.isMember} weekendOver={team.weekendOver} />
           </Card>
+          <Card>
+            <RepoActivitySection events={repoEvents} isOwner={viewer.isOwner} />
+          </Card>
         </div>
         <div className="min-w-0 space-y-6">
           <Card>
             <MembersList members={members} memberCount={team.memberCount} />
           </Card>
           <Card>
-            <LinksSection team={team} isOwner={viewer.isOwner} isMember={viewer.isMember} />
+            <LinksSection team={team} isOwner={viewer.isOwner} isMember={viewer.isMember} webhook={webhook} />
           </Card>
         </div>
       </div>

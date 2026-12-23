@@ -1,12 +1,17 @@
 import { GOAL_PREFIX } from "@/config/teams";
 import type { TeamPage } from "@/server/queries/teams";
-import { isSafeHttpsUrl } from "@/server/services/teams";
+import { ExternalLink } from "./external-link";
 import { GoalForm } from "./goal-form";
 import { LinksForm } from "./links-form";
+import { ConnectRepoActivity, type WebhookSetup } from "./repo-activity";
 import { StartTeamForm } from "./start-team-form";
 
 type PlanSectionProps = { team: TeamPage["team"]; isOwner: boolean };
-type LinksSectionProps = PlanSectionProps & { isMember: boolean };
+type LinksSectionProps = PlanSectionProps & {
+  isMember: boolean;
+  /** F-16 webhook instructions for the owner. Never contains the secret itself. */
+  webhook: WebhookSetup;
+};
 
 /**
  * Goal + start button. While the team is FORMING the owner gets the edit form;
@@ -43,22 +48,11 @@ export function GoalSection({ team, isOwner }: PlanSectionProps) {
   );
 }
 
-function ExternalLink({ href, label }: { href: string; label: string }) {
-  // Defence in depth: never render a non-https href, even if one reached the database.
-  if (!isSafeHttpsUrl(href)) return <span className="break-all">{label}</span>;
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all">
-      {label}
-      <span className="sr-only"> (opens in a new tab)</span>
-    </a>
-  );
-}
-
 /**
  * Repo + chat links. Hrefs are only ever https URLs validated by the service.
  * The chat link is for members only; getTeamPage never returns it to anyone else.
  */
-export function LinksSection({ team, isOwner, isMember }: LinksSectionProps) {
+export function LinksSection({ team, isOwner, isMember, webhook }: LinksSectionProps) {
   return (
     <section aria-labelledby="links-heading" className="space-y-3">
       <h2 id="links-heading" className="text-xl">
@@ -81,6 +75,7 @@ export function LinksSection({ team, isOwner, isMember }: LinksSectionProps) {
         </dd>
       </dl>
       {isOwner ? <LinksForm teamId={team.id} repoUrl={team.repoUrl} chatUrl={team.chatUrl} /> : null}
+      {isOwner ? <ConnectRepoActivity hasRepoUrl={Boolean(team.repoUrl)} webhook={webhook} /> : null}
     </section>
   );
 }

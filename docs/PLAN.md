@@ -43,10 +43,11 @@ Browser ──▶ Next.js route (RSC page)  ──▶ src/server/queries/*   ─
 | `ProgressUpdate` | id, teamId, authorId, body, createdAt | idx(teamId, createdAt) | Short posts; ordered feed (future live updates read the same table). |
 | `Demo` | id, teamId (unique), liveUrl, repoUrl, description, screenshotUrl, submittedById, createdAt, updatedAt | unique(teamId), idx(createdAt) | One demo per team; gallery newest first. |
 | `ParticipationConfirmation` | id, teamId, confirmerId, subjectId, tookPart bool, createdAt | **unique(teamId, confirmerId, subjectId)**, **CHECK (confirmerId <> subjectId)**, idx(subjectId) | Once per teammate per team; never self. |
+| `RepoEvent` (F-16) | id, teamId, deliveryId, `type` enum PING/PUSH/PULL_REQUEST_OPENED/MERGED/CLOSED, actorLogin, branch?, commitCount?, commitMessage?, prNumber?, prTitle?, url?, occurredAt, createdAt | **unique(deliveryId, teamId)**, idx(teamId, occurredAt); FK cascade; CHECKs on commitCount ≥ 0, prNumber > 0, url `https://github.com/%` | Repo activity from the signed GitHub webhook (D-024). |
 | `Notification` (F-13) | id, userId, `type` enum, ideaId?, teamId?, actorId?, createdAt, readAt? | idx(userId, readAt, createdAt); FKs cascade, actor SET NULL | In-app notifications, written in the event's transaction (D-021). |
 
 Later phases (not built, not blocked):
-- **Webhooks**: `Team.repoUrl` is stored; a future `RepoEvent(teamId, ...)` table hangs off `Team`.
+- **Webhooks**: built in F-16 (`RepoEvent`, `POST /api/webhooks/github`, D-024).
 - **Matching**: skills/stack are `text[]`, timezone is an IANA string, experience level is an enum — all queryable.
 - **Live updates**: `ProgressUpdate`/`Task` have `createdAt` + ids, ready for polling or SSE.
 
@@ -63,10 +64,11 @@ Later phases (not built, not blocked):
 | `/ideas/new` | signed-in (gate enforced on submit; panel shown if failing) | Post an idea |
 | `/ideas/[id]` | everyone | Roles + open/filled; join form (signed-in non-owner); owner: request list |
 | `/ideas/[id]/edit` | owner | Edit / close |
-| `/teams/[id]` | everyone (read-only for non-members) | Goal, members, links, tasks, updates, demo form, confirmations |
+| `/teams/[id]` | everyone (read-only for non-members) | Goal, members, links, tasks, updates, repo activity (F-16), demo form, confirmations; owner: webhook connect steps |
 | `/demos` | everyone | Gallery, paginated |
 | `/demos/[id]` | everyone | Demo detail |
 | `/notifications` | signed-in | Own notifications, newest first; mark read (F-13) |
+| `POST /api/webhooks/github` | GitHub (no session) | Route handler: HMAC-signed `ping`/`push`/`pull_request` deliveries → `RepoEvent` (F-16) |
 
 ## 4. Server actions and permission checks
 
@@ -85,6 +87,7 @@ Later phases (not built, not blocked):
 | `postUpdate` | team member |
 | `submitDemo` | team member; team STARTED or SHIPPED; before weekend closes; upsert on teamId |
 | `markNotificationRead` / `markAllNotificationsRead` | signed in; conditional update on `userId` from the session; another user's id → NOT_FOUND |
+| `recordRepoEvent` (webhook route) | no user: valid `X-Hub-Signature-256` over the raw body with the app secret; repository matches a STARTED/SHIPPED team's `repoUrl`; DB unique(deliveryId, teamId) |
 | `confirmParticipation` | team member; subject is another member; weekend ended; team started; once per (team, confirmer, subject) (DB unique + CHECK) |
 
 ## 5. GitHub experience gate

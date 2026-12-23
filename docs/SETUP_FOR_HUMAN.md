@@ -165,3 +165,40 @@ conditions.
 | Primary rate limit: HTTP 200 with an error and `x-ratelimit-remaining: 0`; secondary limit: 200 or 403, maybe `retry-after`; error type `RATE_LIMITED`. The client also treats 429 as a rate limit. | Hard to provoke by hand. If it ever happens, the panel shows the retry state and the server log says "rate limit"; note the actual status and headers. |
 | `createdAt` arrives as an ISO date-time with offset, and `issueCount` / `totalContributions` as non-negative integers (the client validates both with Zod and stores ERROR otherwise). | Item 3 succeeding proves it. |
 | A revoked token gives a non-2xx or GraphQL error, which becomes ERROR (never FAILED). | Revoke the app at https://github.com/settings/applications, wait 60 s, click "Re-check": the panel should show the retry state, not a failure. Sign in again to restore. |
+
+## 8. Turn on repo activity: the GitHub webhook secret (F-16)
+
+**Why.** The team page's "Repo activity" list is filled by GitHub webhook deliveries to
+`/api/webhooks/github`. Every delivery is checked against one secret,
+`GITHUB_WEBHOOK_SECRET`. Without it the route answers 503 and team owners see "Webhook
+secret is not configured on this server". It has never been tried with a real GitHub
+delivery: every test uses mocked, signed payloads.
+
+**Steps.**
+1. Generate a secret:
+   ```bash
+   openssl rand -hex 32
+   ```
+2. Open `.env` in an editor (not with `cat`) and add `GITHUB_WEBHOOK_SECRET="<that value>"`.
+   For a deployment, set it in the hosting provider's environment settings instead, with
+   its own value. Restart the app.
+3. The app must be reachable from the internet: GitHub cannot deliver to `localhost`. To
+   try it locally you need a tunnel (for example `cloudflared tunnel --url
+   http://localhost:3000` or `ngrok http 3000`) and `AUTH_URL` set to the tunnel's https
+   URL, so the payload URL shown to owners is right.
+4. As (or together with) a team owner, on the team page's Links card save the repository
+   link, then read the "Connect repo activity" block for the payload URL.
+5. On GitHub: the repository → Settings → Webhooks → Add webhook:
+   - Payload URL: `https://<your-domain>/api/webhooks/github` (as shown in the block)
+   - Content type: `application/json`
+   - Secret: the value from step 1 (give it to the owner privately; the app never shows it)
+   - "Let me select individual events" → tick **Pushes** and **Pull requests** (untick the rest)
+   - Active → Add webhook.
+
+**How to tell it worked.** GitHub sends a `ping` at once: in the webhook's "Recent
+Deliveries" tab it shows a 201 response, and the team page shows "<login> connected the
+repository webhook" under Repo activity. A push then shows "<login> pushed N commits to
+<branch>: “…”". A 401 means the secret differs; 202 means the repository link on the team
+page does not match the repository, or the team has not started yet (forming teams get no
+activity); 503 means the server has no secret. When it works, record it in
+`docs/PROGRESS.md` (it is the first real delivery).

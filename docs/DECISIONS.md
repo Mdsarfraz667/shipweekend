@@ -290,3 +290,54 @@ case-insensitive substring match on tags via raw SQL `unnest` (leaves Prisma's t
 `where` and the GIN index for little gain), a ticking client clock (could disagree with
 the server's rules and with the badge, needs hydration care), search-as-you-type (a
 request per keystroke and focus/announcement problems; the GET form works without JS).
+
+## D-024 GitHub webhook: one app secret, signature before parsing, matched by repository
+
+F-16 adds `POST /api/webhooks/github` and one table, `RepoEvent` (teamId, deliveryId,
+type enum PING / PUSH / PULL_REQUEST_OPENED / PULL_REQUEST_MERGED / PULL_REQUEST_CLOSED,
+actorLogin, branch?, commitCount?, commitMessage?, prNumber?, prTitle?, url?, occurredAt,
+createdAt), unique `(deliveryId, teamId)`, index `(teamId, occurredAt)`, team FK cascade,
+migration `20261222231925_repo_events` (with CHECKs: commitCount ≥ 0, prNumber > 0, url
+`https://github.com/%`).
+- **Order of checks** in the route: secret configured (503) → body ≤ 1 MB, by
+  `Content-Length` and by counting streamed bytes (413) → `X-Hub-Signature-256` = HMAC
+  SHA-256 of the raw bytes, `timingSafeEqual` on two 32-byte buffers (401) → event in
+  `ping`/`push`/`pull_request` (204) → delivery id + JSON + Zod (400) → shown action?
+  (tag pushes, branch deletions, PR actions other than opened/closed → 204) → repository
+  match (202) → insert (201 new, 200 replay). Bodies are tiny JSON without internals.
+- **One secret for the app**, `GITHUB_WEBHOOK_SECRET` (≥ 16 characters, else treated as
+  unset). The owner page only knows whether it is set. The person running the server hands
+  it to owners who connect a repository; it is never rendered or logged.
+- **Matching**: `normaliseRepoUrl` (https, lowercase host and path, no `www.`, `.git`,
+  trailing slash, query or fragment) on both the payload's `repository.html_url` and each
+  candidate `Team.repoUrl`. SQL narrows candidates with a case-insensitive `contains` on
+  the path; equality is decided in code on the normalised strings.
+- **Shared repository / FORMING teams**: the event is stored once for *every* STARTED or
+  SHIPPED team whose link matches (hence the unique key is `(deliveryId, teamId)`, not
+  `deliveryId`). FORMING teams get nothing: they have not started their weekend, so
+  activity there is not proof of the weekend's work, and a team cannot start collecting
+  rows by merely typing someone else's repository link while forming. A delivery that
+  matches only FORMING teams → 202. Simple, explainable, tested.
+- **Replays**: `createMany(..., skipDuplicates: true)` = `INSERT … ON CONFLICT DO NOTHING`;
+  0 inserted rows → 200 "duplicate". No read-then-write, so 5 concurrent identical
+  deliveries leave one row (integration test).
+- **What is stored**: sender login (GitHub pattern, ≤ 39, `[bot]` suffix allowed for app
+  accounts such as dependabot), branch from `refs/heads/…` (≤ 255), commit count (capped at
+  1000), first line of the *first* commit in `commits` (fallback `head_commit`, ≤ 200),
+  PR number and title (≤ 200), compare/PR URL only if it is `https://github.com/…`. Control
+  characters are dropped (PostgreSQL refuses NUL). `occurredAt` is the receive time:
+  payload timestamps are author-controlled. The raw payload is never stored or logged.
+- **Rendering**: a plain sentence built at read time (`describeRepoEvent`), React text only,
+  links through the shared `ExternalLink` (https allow-list, `noopener noreferrer`).
+- **Proxy**: its matcher already excludes `/api`, so the route gets no redirect, no
+  session and no body buffering; a unit test pins that.
+Rejected: per-team secrets (a secret per team to generate, store encrypted, show once and
+rotate; more UI and more ways to leak for a weekend app — the repository match already
+stops a holder of the app secret from writing into another team's list unless that team
+saved the same repository); a GitHub App installation flow (OAuth installation,
+private key, installation tokens: far more surface for a read-only activity list);
+polling the GitHub API (needs a user token per team, rate limits, and delay); trusting
+`repository.full_name` without a signature (anyone could post fake activity for any team).
+Known gaps: no real GitHub delivery has been received (needs a public URL); no rate limit
+on the route (bad signatures cost one HMAC each); no clean-up of old rows; a link changed
+after events arrived keeps the old events.

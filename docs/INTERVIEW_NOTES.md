@@ -666,3 +666,65 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    server will accept.
 6. *How would you scale search?* Add a generated `tsvector` column over title, problem and
    stack with a GIN index, rank with `ts_rank`, and keep the same `q` parsing and URL.
+
+## 16. GitHub webhook: repo activity on the team page (F-16)
+
+**Decisions**
+- **A route handler, not a server action.** GitHub posts JSON with its own headers, so
+  `src/app/api/webhooks/github/route.ts` (`POST` only, Node.js runtime, dynamic) is the
+  natural fit. It has no session, cookies or CSRF token: the HMAC signature *is* the
+  authentication. The proxy's matcher already skips `/api`.
+- **Verify before parsing.** The body is read once as raw bytes (capped at 1 MB, also for
+  chunked bodies), the HMAC SHA-256 is compared with `timingSafeEqual`, and only then is
+  the event header checked and the JSON parsed with Zod.
+- **Thin route, pure core.** `src/lib/github-webhook.ts` holds signature check, URL
+  normalisation, schemas and payload → event mapping (all unit-tested without a database);
+  `recordRepoEvent` in `src/server/services/repo-events.ts` matches teams and inserts.
+- **Matching by repository, only for started teams.** The normalised `repository.html_url`
+  must equal a STARTED or SHIPPED team's normalised `repoUrl`; a shared repository gets one
+  row per such team (unique `(deliveryId, teamId)`), FORMING teams get none (D-024).
+- **Replays by constraint.** `INSERT … ON CONFLICT DO NOTHING` on `(deliveryId, teamId)`:
+  a replay answers 200 and writes nothing, and five concurrent copies leave one row.
+- **Store little, render as text.** Login, branch, count, first commit line, PR number and
+  title, a github.com link. The sentence is built at read time and rendered by React.
+
+**Alternatives rejected**
+- *Per-team secrets.* Generating, encrypting, showing once and rotating a secret per team
+  is a lot of UI and storage for a weekend app. The repository match already means the app
+  secret alone cannot write into a team that did not save that repository.
+- *A GitHub App with an installation flow.* Private key, installation tokens, permission
+  screens: a large surface for a read-only list, and the brief forbids user tokens here.
+- *Polling the GitHub API.* Needs a token per team, burns rate limits, is late, and runs a
+  background job the app does not otherwise have.
+- *Trusting the repository name without a signature.* Anyone who can reach the URL could
+  post "merged 40 PRs" for any team: the activity would prove nothing.
+
+**Likely interview questions**
+1. *Why do you need the raw body?* The signature is an HMAC over the exact bytes GitHub
+   sent. Parsing and re-serialising changes whitespace, key order or escapes, so the HMAC
+   would not match (there is a test that signs a re-serialised body and gets 401). Reading
+   the body once as bytes also avoids parsing attacker input before it is authenticated.
+2. *Why `timingSafeEqual` and why check the length first?* A normal string compare stops
+   at the first different byte, so response time leaks how much of a guess is right.
+   `timingSafeEqual` throws on different lengths, so the header is validated as exactly
+   `sha256=` + 64 hex digits and both sides are 32-byte buffers.
+3. *How do you stop replays?* GitHub's `X-GitHub-Delivery` id is stored with a unique
+   constraint; a repeat is a no-op 200. A captured delivery replayed later therefore adds
+   nothing. (GitHub signs no timestamp, so there is no freshness window to check; the
+   delivery id is the replay protection.)
+4. *Two identical deliveries at the same moment?* Both run `ON CONFLICT DO NOTHING`; the
+   database lets exactly one insert. No check-then-insert race.
+5. *What if someone has the secret?* They still can only write into teams whose saved
+   repository matches the payload, and only short validated text. Rotation is: new value
+   in the environment and in each repository's webhook settings.
+6. *Why 202 for an unknown repository instead of 404?* The delivery was authentic; there is
+   just nobody to show it to. 2xx stops GitHub from flagging the hook as failing and tells
+   a prober nothing about which repositories are connected.
+7. *Why receive time instead of the commit timestamp?* Commit dates are set by the author
+   (and by rebases); the receive time is honest and orders the list sensibly.
+8. *How is it tested without GitHub?* Unit tests for every signature and payload case;
+   integration tests call the exported `POST` with real `Request` objects against
+   PostgreSQL (valid, bad signature, re-serialised body, 413, 204, 400, 503, 405, replay,
+   concurrency, FORMING rule, nothing else written, escaped rendering, no secret in logs);
+   Playwright posts a signed mocked delivery to the dev server and checks the page on
+   desktop and phone with axe and at 320 px. No real GitHub delivery has been received.

@@ -18,3 +18,32 @@ export function githubApiMode(env: EnvLike = process.env): "live" | "mock" {
   if (env.NODE_ENV === "production") return "live";
   return env.GITHUB_API_MODE === "mock" ? "mock" : "live";
 }
+
+/** Shorter values are treated as "not configured" (a guessable secret is no secret). */
+export const GITHUB_WEBHOOK_SECRET_MIN_LENGTH = 16;
+
+/**
+ * The one app-wide secret GitHub signs webhook deliveries with (F-16, D-024).
+ * Null when unset or shorter than GITHUB_WEBHOOK_SECRET_MIN_LENGTH: the route then
+ * answers 503 and stores nothing. Never log or render the value.
+ */
+export function githubWebhookSecret(env: EnvLike = process.env): string | null {
+  const value = env.GITHUB_WEBHOOK_SECRET;
+  if (!value || value.length < GITHUB_WEBHOOK_SECRET_MIN_LENGTH) return null;
+  return value;
+}
+
+/**
+ * The app's public origin (scheme + host + port) from AUTH_URL, the same value Auth.js
+ * uses for its callbacks. Null when unset or not an http(s) URL.
+ */
+export function appOrigin(env: EnvLike = process.env): string | null {
+  const value = env.AUTH_URL;
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}

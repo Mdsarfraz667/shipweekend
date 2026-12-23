@@ -247,7 +247,8 @@ product is about, without anyone having to write an update.
   activity line; empty state before; owner sees the connect instructions and a
   non-member does not; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built on `feat/16-webhooks`: signed `POST /api/webhooks/github`, `RepoEvent` table (migration `20261222231925_repo_events`), Repo activity on the team page and the owner's connect block (D-024).
+Tested with mocked, signed payloads only (unit, integration on PostgreSQL, Playwright desktop + phone); no real GitHub delivery has been received.
 
 ## F-17 Live team updates on the team page (tag `v1.6-live-team`)
 
