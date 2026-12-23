@@ -7,6 +7,7 @@
     "build": "E2E_BUILD= next build",
     "build:e2e": "E2E_BUILD=true next build",
     "start": "E2E_BUILD= next start",
+    "start:e2e": "E2E_BUILD=true next start -H localhost",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",

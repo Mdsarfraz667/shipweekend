@@ -1,4 +1,4 @@
-import { databaseNameFromUrl, isDevDatabaseName } from "./test-database";
+import { devDatabaseProblem, isLoopbackDatabase } from "./test-database";
 
 /**
  * Which kind of build this code was compiled into (docs/DECISIONS.md D-032).
@@ -42,18 +42,20 @@ function isLocalUrl(value: string | undefined): boolean {
 
 /** Why an e2e build may not be built or served in this environment; null when it may. */
 export function e2eEnvProblem(env: EnvLike): string | null {
-  const database = databaseNameFromUrl(env.DATABASE_URL);
-  if (database === null || !isDevDatabaseName(database)) {
-    return `the DATABASE_URL database "${database ?? "(none)"}" is not a test database (its name must contain dev, development, local or test)`;
-  }
+  const databaseProblem = devDatabaseProblem(env.DATABASE_URL);
+  if (databaseProblem) return databaseProblem;
+  if (!isLoopbackDatabase(env.DATABASE_URL)) return "the DATABASE_URL host is not localhost, 127.0.0.1 or ::1";
   if (!isLocalUrl(env.AUTH_URL)) return "the AUTH_URL host is not localhost or 127.0.0.1";
   return null;
 }
 
-/** Stops `next build` / `next start` of an e2e build anywhere but on a local test setup. */
+/**
+ * Stops `next build` / `next start` of an e2e build anywhere but on a local test setup.
+ * Called by next.config.ts and again by src/instrumentation.ts from the compiled kind.
+ */
 export function assertE2eEnv(env: EnvLike): void {
   const problem = e2eEnvProblem(env);
-  if (problem) throw new Error(`Refusing E2E_BUILD=true: ${problem}. This build has a test sign-in; never deploy it.`);
+  if (problem) throw new Error(`Refusing an e2e build (E2E_BUILD=true): ${problem}. This build has a test sign-in; never deploy it.`);
 }
 
 /**

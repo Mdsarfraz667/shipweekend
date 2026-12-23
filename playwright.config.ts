@@ -17,9 +17,10 @@ process.env.E2E_DATABASE_URL = databaseUrl;
 /**
  * E2E_TARGET=prod serves the e2e production build (`pnpm build:e2e`, output in .next-e2e)
  * with `next start`; anything else keeps the default, `next dev`. A normal production
- * build has no test sign-in and cannot be used here (D-006, D-032).
+ * build has no test sign-in and cannot be used here (D-006, D-032). Both listen on
+ * localhost only: other machines must not reach the test sign-in.
  */
-const serverCommand = isProdTarget ? "next start" : "next dev";
+const serverCommand = isProdTarget ? "start:e2e" : "exec next dev -H localhost";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -56,7 +57,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `pnpm exec ${serverCommand} -p ${port}`,
+    command: `pnpm ${serverCommand} -p ${port}`,
     url: baseURL,
     timeout: 180_000,
     reuseExistingServer: false,

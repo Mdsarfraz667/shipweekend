@@ -123,7 +123,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
 | `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-id` |
 | `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
-| `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored in a production build. | No (default off) | `true` |
+| `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Needs a development database name; ignored in a production build. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` in a production build. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
@@ -154,13 +154,18 @@ registered, its `authorize` checks again, the form is not rendered, and `/dev/ga
 shows the not-found page. The kind of build is compiled in, not read while the app runs
 (`src/config/e2e-build.ts`, decisions D-006 and D-032). `pnpm check:prod-guards` proves it.
 
+It also needs a development database: the name in `DATABASE_URL` must contain `dev`,
+`development`, `local` or `test` as a word. Otherwise the test sign-in and mock GitHub are
+off, and one line in the server log says why.
+
 **Never expose `next dev` to the internet.** With `ENABLE_TEST_LOGIN="true"`, anyone who can
 reach it can sign in as any user, without a password.
 
 To test the production build in a browser there is a separate one, `pnpm build:e2e`, which
 has the test sign-in. It is written to `.next-e2e`, shows a banner on every page, and
-refuses to build or start unless the database is a test database and `AUTH_URL` is local.
-**Never deploy it.**
+refuses to build or start unless the database is a test database on this machine and
+`AUTH_URL` is local. Serve it with `pnpm start:e2e`, which listens on `localhost` only: the
+`AUTH_URL` check does not stop other machines from connecting. **Never deploy it.**
 
 ### With real GitHub
 

@@ -681,6 +681,105 @@ error, nor a database password shorter than 8 characters. In production builds, 
 Auth.js errors also log their `type`. A refused webhook costs one log line per request, so a
 flood of them is limited only by rate limiting.
 
+## D-032 Playwright also runs on a production build; the test sign-in is a build-time choice
+
+**The hole this closed.** D-006 read `NODE_ENV` at runtime. `next start` accepts a
+`NODE_ENV` that is already set and only prints a warning, so a normal production build
+started with `NODE_ENV=development` and `ENABLE_TEST_LOGIN=true` did show and accept the
+test sign-in (reproduced before the change). Now the environment cannot do that.
+
+**How the kind of build is fixed.** `next.config.ts` works out `development`, `e2e` or
+`production` from the Next.js phase and passes it through the `env` config option, which
+replaces the expression `process.env.APP_BUILD_KIND` with a literal in the compiled code.
+`src/config/e2e-build.ts` reads it once; an unknown or missing value means `production`.
+`isTestLoginEnabled()` and `githubApiMode()` in `src/config/env.ts` both depend on it.
+
+| Build | Command | Output | Test sign-in and mock GitHub |
+|---|---|---|---|
+| development | `pnpm dev` | `.next/dev` | when switched on, `NODE_ENV` is not `production` and the database name passes the rule below |
+| e2e | `pnpm build:e2e` | `.next-e2e` | when switched on **and** the runtime guards below hold |
+| production | `pnpm build` | `.next` | never |
+
+**The guards.** Several, so that one mistake is not enough:
+1. The value is compiled in. No runtime variable is read to decide it.
+2. `pnpm build` and `pnpm start` clear `E2E_BUILD`, so a value left in the environment or in
+   `.env` does not change them.
+3. The e2e build has its own directory. A plain `next start` never serves it.
+4. `next build` and `next start` stop with an error for an e2e build unless the database
+   name passes the seed's rule (now shared, `src/config/test-database.ts`), the database
+   server is on this machine, and the `AUTH_URL` host is `localhost` or `127.0.0.1`. A URL
+   whose query changes the target (`?host=`, `?port=`, `?db=`) is refused, because its path
+   is then not what the driver opens. `register()` in `src/instrumentation.ts` repeats the
+   check from the compiled kind: e2e files copied over `.next` and started with plain
+   `pnpm start` on a real database answer every request with an error.
+5. The same checks run again each time the code asks whether the test sign-in or mock
+   GitHub is on.
+6. `pnpm start:e2e` (also used by Playwright) listens on `localhost` only. **The `AUTH_URL`
+   check does not prevent public exposure**: it reads a setting, not who can connect. Before
+   this, `next start` listened on every address and another machine could sign in.
+7. Every page of an e2e build shows "Test build with a test sign-in. Do not deploy."
+
+**Development.** `next dev` had no database check: with the test sign-in on and
+`DATABASE_URL` pointing at a real database, anyone on the network could sign in as a real
+user and overwrite that user's gate result. The test sign-in and mock GitHub now also need
+a database name that passes the rule. Otherwise they are off, the server still starts, and
+one log line says why. `AUTH_URL` and the database host are not checked, so a phone on the
+same network can still use the dev server.
+
+**Email.** The e2e build has no email sender, like a normal production build (D-033). The
+browser tests accept that, so nothing was added for it.
+
+**What is left in a normal build.** Each piece of test-only code stands behind a direct
+comparison with `process.env.APP_BUILD_KIND`. That becomes a comparison of two literals, so
+the compiler drops the branch.
+
+| Piece | Server files | Browser files | Why it cannot be used |
+|---|---|---|---|
+| Sign-in form (`test-sign-in-fields.tsx`) | removed | removed | not there |
+| Credentials provider (`testLoginProvider`) | removed | never | not there; the callback URL answers with an Auth.js error |
+| Mock GitHub client | removed | never | not there |
+| Test build banner | removed | removed | not there |
+| `testSignIn` server action | present; its whole body is `return { message: "Test sign-in is disabled." }` | its id is not there | a call by id gets that message (probed) |
+| `TestSignInForm` wrapper | present, returns `null` | never | nothing to show |
+| `src/server/auth/test-login.ts` (input schema, `upsertTestUser`) | present | never | nothing calls it: both callers were removed |
+| `/dev/gate-preview` page | present | shared gate panel only | `isTestLoginEnabled()` is always false, so it answers HTTP 404 (probed) |
+| `isTestLoginEnabled`, `githubApiMode` | present | never | the build kind they compare is the literal `production` |
+
+`test-login.ts` stays because the profile page uses its username pattern and both sign-in
+files import it. Removing it would mean loading it on demand in the sign-in code, for no
+gain in safety. The action stays because Next.js registers every export of a
+`"use server"` file.
+
+**Proof.** `pnpm check:prod-guards` builds normally with every related variable set to its
+most permissive value, searches the compiled files for one distinctive text of each removed
+piece, serves that build under three `NODE_ENV` values and attacks it: the
+form, the provider list, the credentials callback, the server action called directly,
+`/dev/gate-preview` (must be HTTP 404), and the gate re-check (to detect mock GitHub). It then checks the
+refusals in guard 4. When `.next-e2e` exists it runs the same probes there, where all of
+them must succeed; otherwise a broken probe would look like a pass. On CI a missing
+`.next-e2e` is a failure. It also checks that the e2e server does not answer on the
+machine's LAN address, while a normal server does.
+
+Rejected:
+- *A runtime flag such as `ALLOW_TEST_LOGIN_IN_PRODUCTION`.* One wrong variable on a real
+  deployment would let anyone sign in as anyone.
+- *Only the runtime checks (database name, local URL).* They depend on what a deployer
+  names things, so they are the second line, not the first.
+- *`next start` with `NODE_ENV=test`.* It needs the runtime `NODE_ENV` check, which is the
+  hole above, and it does not test what is deployed.
+- *Creating session cookies in the tests instead of signing in.* It would leave the
+  sign-in path untested and need every spec to change.
+
+The e2e build has its own `tsconfig.e2e.json`. With one shared file, the route types of an
+old `.next-e2e` made the normal `pnpm build` fail after pages moved (found when D-027 was
+merged in).
+
+Known limits: a publicly exposed `next dev` is still unsafe: with the test sign-in on,
+anyone who can reach it can sign in as any user of that development database. Running
+`next start` by hand with `E2E_BUILD=true` and without `-H localhost` listens on every
+address; use `pnpm start:e2e`. Someone who runs `next build` directly with `E2E_BUILD=true`, a test-named
+database and a localhost `AUTH_URL` gets an e2e build; that is what the script does.
+
 ## D-033 Join-request emails: sent after the commit through one interface, with signed unsubscribe links
 
 Join request received, accepted and declined are emailed as well as notified in the app.
@@ -751,81 +850,3 @@ No real provider has sent a message, so delivery, spam placement and the one-cli
 headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
 already sent. The stored address is not refreshed when it changes on GitHub. `/api/unsubscribe`
 has no rate limit of its own.
-
-## D-032 Playwright also runs on a production build; the test sign-in is a build-time choice
-
-**The hole this closed.** D-006 read `NODE_ENV` at runtime. `next start` accepts a
-`NODE_ENV` that is already set and only prints a warning, so a normal production build
-started with `NODE_ENV=development` and `ENABLE_TEST_LOGIN=true` did show and accept the
-test sign-in (reproduced before the change). Now the environment cannot do that.
-
-**How the kind of build is fixed.** `next.config.ts` works out `development`, `e2e` or
-`production` from the Next.js phase and passes it through the `env` config option, which
-replaces the expression `process.env.APP_BUILD_KIND` with a literal in the compiled code.
-`src/config/e2e-build.ts` reads it once; an unknown or missing value means `production`.
-`isTestLoginEnabled()` and `githubApiMode()` in `src/config/env.ts` both depend on it.
-
-| Build | Command | Output | Test sign-in and mock GitHub |
-|---|---|---|---|
-| development | `pnpm dev` | `.next/dev` | when switched on and `NODE_ENV` is not `production` (as before) |
-| e2e | `pnpm build:e2e` | `.next-e2e` | when switched on **and** the runtime guards below hold |
-| production | `pnpm build` | `.next` | never |
-
-**The guards.** Several, so that one mistake is not enough:
-1. The value is compiled in. No runtime variable is read to decide it.
-2. `pnpm build` and `pnpm start` clear `E2E_BUILD`, so a value left in the environment or in
-   `.env` does not change them.
-3. The e2e build has its own directory. A plain `next start` never serves it.
-4. `next build` and `next start` stop with an error for an e2e build unless the database
-   name passes the seed's rule (now shared, `src/config/test-database.ts`) and the
-   `AUTH_URL` host is `localhost` or `127.0.0.1`.
-5. The same two checks run again each time the code asks whether the test sign-in or mock
-   GitHub is on.
-6. Every page of an e2e build shows "Test build with a test sign-in. Do not deploy."
-
-**What is left in a normal build.** Each piece of test-only code stands behind a direct
-comparison with `process.env.APP_BUILD_KIND`. That becomes a comparison of two literals, so
-the compiler drops the branch.
-
-| Piece | Server files | Browser files | Why it cannot be used |
-|---|---|---|---|
-| Sign-in form (`test-sign-in-fields.tsx`) | removed | removed | not there |
-| Credentials provider (`testLoginProvider`) | removed | never | not there; the callback URL answers with an Auth.js error |
-| Mock GitHub client | removed | never | not there |
-| Test build banner | removed | removed | not there |
-| `testSignIn` server action | present; its whole body is `return { message: "Test sign-in is disabled." }` | its id is not there | a call by id gets that message (probed) |
-| `TestSignInForm` wrapper | present, returns `null` | never | nothing to show |
-| `src/server/auth/test-login.ts` (input schema, `upsertTestUser`) | present | never | nothing calls it: both callers were removed |
-| `/dev/gate-preview` page | present | shared gate panel only | `isTestLoginEnabled()` is always false, so it answers HTTP 404 (probed) |
-| `isTestLoginEnabled`, `githubApiMode` | present | never | the build kind they compare is the literal `production` |
-
-`test-login.ts` stays because the profile page uses its username pattern and both sign-in
-files import it. Removing it would mean loading it on demand in the sign-in code, for no
-gain in safety. The action stays because Next.js registers every export of a
-`"use server"` file.
-
-**Proof.** `pnpm check:prod-guards` builds normally with every related variable set to its
-most permissive value, searches the compiled files for one distinctive text of each removed
-piece, serves that build under three `NODE_ENV` values and attacks it: the
-form, the provider list, the credentials callback, the server action called directly,
-`/dev/gate-preview` (must be HTTP 404), and the gate re-check (to detect mock GitHub). It then checks the
-refusals in guard 4. When `.next-e2e` exists it runs the same probes there, where all of
-them must succeed; otherwise a broken probe would look like a pass. CI runs it.
-
-Rejected:
-- *A runtime flag such as `ALLOW_TEST_LOGIN_IN_PRODUCTION`.* One wrong variable on a real
-  deployment would let anyone sign in as anyone.
-- *Only the runtime checks (database name, local URL).* They depend on what a deployer
-  names things, so they are the second line, not the first.
-- *`next start` with `NODE_ENV=test`.* It needs the runtime `NODE_ENV` check, which is the
-  hole above, and it does not test what is deployed.
-- *Creating session cookies in the tests instead of signing in.* It would leave the
-  sign-in path untested and need every spec to change.
-
-The e2e build has its own `tsconfig.e2e.json`. With one shared file, the route types of an
-old `.next-e2e` made the normal `pnpm build` fail after pages moved (found when D-027 was
-merged in).
-
-Known limits: a publicly exposed `next dev` is still unsafe: with the test sign-in on,
-anyone who can reach it can sign in as any user. Someone who runs `next build` directly with `E2E_BUILD=true`, a test-named
-database and a localhost `AUTH_URL` gets an e2e build; that is what the script does.

@@ -6,7 +6,8 @@
  * 2. checks that the test-only code is not in the compiled files, serves the build with the
  *    same variables, once per NODE_ENV value, and attacks it;
  * 3. checks that an e2e build is refused with a real-looking database or URL;
- * 4. control: the same probes find everything on the e2e build, if .next-e2e exists.
+ * 4. control: the same probes find everything on the e2e build (needs .next-e2e; required on
+ *    CI), and that server does not answer on the LAN address.
  *
  * Uses this checkout's Playwright database and port, so do not run it during a Playwright run.
  */
@@ -16,6 +17,7 @@ import { Client } from "pg";
 import { DEFAULT_DIST_DIR, E2E_DIST_DIR } from "../src/config/e2e-build";
 import { ensureDatabase, migrateDatabase } from "../tests/setup/database";
 import { e2eDatabaseUrl, e2ePort, requireTestDatabaseUrl } from "../tests/setup/isolation";
+import { answersOn, lanAddress } from "./prod-guards/lan";
 import { TEST_ONLY_CODE, testOnlyCodeIn } from "./prod-guards/output";
 import { probe, type Findings } from "./prod-guards/probes";
 import { run, withServer } from "./prod-guards/server";
@@ -56,16 +58,49 @@ function reportOutput(name: string, distDir: string, expected: boolean): void {
 function checkRefusals(): void {
   const cases = [
     ["real database name", { DATABASE_URL: "postgresql://u:p@localhost:5432/shipweekend" }],
+    ["remote database server", { DATABASE_URL: "postgresql://u:p@db.example.com:5432/shipweekend_dev" }],
     ["public AUTH_URL", { AUTH_URL: "https://shipweekend.example.com" }],
   ] as const;
   for (const [name, override] of cases) {
     for (const command of ["build", "start"] as const) {
       const args = ["exec", "next", command, ...(command === "start" ? ["-p", port] : [])];
       const { code, output } = run("pnpm", args, { ...PERMISSIVE_ENV, ...override });
-      const reason = output.split("\n").find((line) => line.includes("Refusing E2E_BUILD=true"))?.trim();
+      const reason = output.split("\n").find((line) => line.includes("Refusing an e2e build"))?.trim();
       report(`E2E_BUILD=true next ${command} with a ${name} is refused`, code !== 0 && reason !== undefined, reason);
     }
   }
+}
+
+/** Three NODE_ENV values: `next start` accepts any, and the answer must not depend on it. */
+async function checkNormalBuild(db: Client): Promise<void> {
+  reportOutput("normal build", DEFAULT_DIST_DIR, false);
+  const address = lanAddress();
+  for (const nodeEnv of ["production", "development", "test"]) {
+    const name = `normal build, NODE_ENV=${nodeEnv}`;
+    await withServer(["start", "-p", port], { ...PERMISSIVE_ENV, NODE_ENV: nodeEnv }, baseUrl, async () => {
+      reportFindings(name, await probe({ baseUrl, distDir: DEFAULT_DIST_DIR, secret, db }), false);
+      // Shows that the same request would notice an e2e server that other machines can reach.
+      if (address && nodeEnv === "production") report("control: a normal server answers on the LAN address", await answersOn(address, port));
+    });
+  }
+}
+
+/** The same probes must succeed on the e2e build: otherwise a broken probe would look like a pass. */
+async function checkE2eBuild(db: Client): Promise<void> {
+  if (!existsSync(`${E2E_DIST_DIR}/BUILD_ID`)) {
+    const message = `control skipped: no ${E2E_DIST_DIR}, so nothing shows that the probes work (run pnpm build:e2e first)`;
+    // On CI a skipped control would go unnoticed, so it is a failure there.
+    if (process.env.CI) report(message, false);
+    else console.info(`SKIP  ${message}`);
+    return;
+  }
+  reportOutput("control, e2e build", E2E_DIST_DIR, true);
+  const address = lanAddress();
+  await withServer(["start:e2e", "-p", port], PERMISSIVE_ENV, baseUrl, async () => {
+    reportFindings("control, e2e build", await probe({ baseUrl, distDir: E2E_DIST_DIR, secret, db }), true);
+    if (address) report("e2e server does not answer on the LAN address", !(await answersOn(address, port)));
+    else console.info("SKIP  this machine has no LAN address to try the e2e server on");
+  });
 }
 
 async function main(): Promise<void> {
@@ -73,27 +108,13 @@ async function main(): Promise<void> {
   migrateDatabase(databaseUrl);
   const build = run("pnpm", ["build"], PERMISSIVE_ENV);
   if (build.code !== 0) throw new Error(`pnpm build failed:\n${build.output}`);
-  reportOutput("normal build", DEFAULT_DIST_DIR, false);
 
   const db = new Client({ connectionString: databaseUrl });
   await db.connect();
   try {
-    for (const nodeEnv of ["production", "development", "test"]) {
-      const findings = await withServer(["start", "-p", port], { ...PERMISSIVE_ENV, NODE_ENV: nodeEnv }, baseUrl, () =>
-        probe({ baseUrl, distDir: DEFAULT_DIST_DIR, secret, db }),
-      );
-      reportFindings(`normal build, NODE_ENV=${nodeEnv}`, findings, false);
-    }
+    await checkNormalBuild(db);
     checkRefusals();
-    if (existsSync(`${E2E_DIST_DIR}/BUILD_ID`)) {
-      reportOutput("control, e2e build", E2E_DIST_DIR, true);
-      const findings = await withServer(["exec", "next", "start", "-p", port], PERMISSIVE_ENV, baseUrl, () =>
-        probe({ baseUrl, distDir: E2E_DIST_DIR, secret, db }),
-      );
-      reportFindings("control, e2e build", findings, true);
-    } else {
-      console.info(`SKIP  control: no ${E2E_DIST_DIR} (run pnpm build:e2e first)`);
-    }
+    await checkE2eBuild(db);
   } finally {
     await db.end();
   }

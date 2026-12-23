@@ -2,7 +2,7 @@ import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERV
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildKindFor, e2eEnvProblem, parseBuildKind } from "@/config/e2e-build";
 import { githubApiMode, isTestLoginEnabled } from "@/config/env";
-import { databaseNameFromUrl, isDevDatabaseName } from "@/config/test-database";
+import { databaseNameFromUrl, isDevDatabaseName, isLoopbackDatabase } from "@/config/test-database";
 import nextConfig from "../../next.config";
 
 const SAFE_ENV = {
@@ -47,6 +47,11 @@ describe("an e2e build", () => {
     ["no database", { DATABASE_URL: undefined }],
     ["an unparseable database URL", { DATABASE_URL: "not a url" }],
     ["test only in the host or query", { DATABASE_URL: "postgresql://u:p@test/shipweekend?x=/test" }],
+    ["a socket URL whose real name is in the query", { DATABASE_URL: "socket:/var/run/app_dev?db=shipweekend" }],
+    ["a host in the query", { DATABASE_URL: "postgresql://u:p@localhost/a_test?host=realdb.example" }],
+    ["a port in the query", { DATABASE_URL: "postgresql://u:p@localhost/a_test?port=6432" }],
+    ["a remote database server", { DATABASE_URL: "postgresql://u:p@prod.rds.example.com:6432/shipweekend_dev?pgbouncer=true" }],
+    ["no database host (the driver then uses PGHOST)", { DATABASE_URL: "postgresql:///shipweekend_test" }],
     ["a public host", { AUTH_URL: "https://shipweekend.example.com" }],
     ["a look-alike host", { AUTH_URL: "http://localhost.example.com" }],
     ["localhost as the user name", { AUTH_URL: "http://localhost@example.com" }],
@@ -81,6 +86,22 @@ describe("database name rule (shared with the seed)", () => {
     expect(databaseNameFromUrl("postgresql://u:p@h:5432/my_db?schema=test")).toBe("my_db");
     expect(databaseNameFromUrl("postgresql://u:p@h:5432")).toBe("");
     expect(databaseNameFromUrl(undefined)).toBeNull();
+  });
+
+  it.each([
+    "socket:/var/run/app_dev?db=shipweekend",
+    "postgresql://u:p@h/a_test?host=realdb.example",
+    "postgresql://u:p@h/a_test?HOST=realdb.example",
+    "mysql://u:p@h/a_test",
+  ])("does not trust a name the driver may not use: %s", (url) => {
+    expect(databaseNameFromUrl(url)).toBeNull();
+  });
+
+  it("accepts the loopback forms of the database host", () => {
+    for (const host of ["localhost:5432", "127.0.0.1", "[::1]:5432"]) {
+      expect(isLoopbackDatabase(`postgres://u:p@${host}/a_test`)).toBe(true);
+    }
+    expect(isLoopbackDatabase("postgres://u:p@localhost.example.com/a_test")).toBe(false);
   });
 });
 

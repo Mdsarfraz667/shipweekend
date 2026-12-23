@@ -35,7 +35,8 @@ use `uniqueUsername()` so tests never collide.
 Run `pnpm build:e2e` again after changing app code: `next start` does not rebuild.
 
 - The e2e build is a real production build with the test sign-in compiled in. It is refused
-  unless the database is a test database and `AUTH_URL` is local. Never deploy it.
+  unless the database is a test database on this machine and `AUTH_URL` is local. Never
+  deploy it. `pnpm start:e2e` serves it by hand, on `localhost` only.
 - `pnpm check:prod-guards` uses the Playwright port and database of the checkout, so do not
   run it during a Playwright run. Run `pnpm build:e2e` first to include its control step.
 - A test may check `isProdTarget` (`tests/e2e/target.ts`) only where the two servers differ

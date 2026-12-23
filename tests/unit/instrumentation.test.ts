@@ -25,3 +25,35 @@ describe("onRequestError", () => {
     });
   });
 });
+
+describe("register", () => {
+  const LOCAL = { DATABASE_URL: "postgresql://bob:hunter2@localhost/app_test", AUTH_URL: "http://localhost:3001" };
+  const REAL = { DATABASE_URL: "postgresql://bob:hunter2@localhost/app", AUTH_URL: "http://localhost:3001" };
+
+  /** The module as compiled into a build of this kind. */
+  async function registerOf(kind: string, env: Record<string, string>): Promise<() => void> {
+    vi.resetModules();
+    for (const [key, value] of Object.entries({ ...env, APP_BUILD_KIND: kind, E2E_BUILD: "" })) vi.stubEnv(key, value);
+    return (await import("@/instrumentation")).register;
+  }
+
+  it("refuses to start e2e files on a real database, even when E2E_BUILD is not set", async () => {
+    expect(await registerOf("e2e", REAL)).toThrow(/Refusing an e2e build/);
+    expect(await registerOf("e2e", LOCAL)).not.toThrow();
+  });
+
+  it("starts a normal build whatever the database is called, without a word", async () => {
+    const write = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await registerOf("production", { ...REAL, ENABLE_TEST_LOGIN: "true" })).not.toThrow();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("starts development on a real database, and says once why the test sign-in is off", async () => {
+    const write = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const register = await registerOf("development", { ...REAL, ENABLE_TEST_LOGIN: "true" });
+    expect(register).not.toThrow();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(String(write.mock.calls[0][0])).toContain("test sign-in");
+    expect(String(write.mock.calls[0][0])).not.toMatch(/bob|hunter2/);
+  });
+});
