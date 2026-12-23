@@ -9,6 +9,8 @@ export type ErrorCode =
   | "GATE_FAILED"
   | "GATE_ERROR"
   | "RULE_VIOLATION"
+  /** F-18: request, accept or start on an idea whose weekend has passed. */
+  | "WEEKEND_OVER"
   | "RATE_LIMITED"
   | "INTERNAL";
 

@@ -63,7 +63,7 @@ describe("join request queries", () => {
     const { idea, team, roleSlots } = await createIdeaWithTeam({ ownerId: owner.id, roles: ["A", "B"] });
     await addMember({ teamId: team.id, userId: member.id, roleSlotId: roleSlots[0]!.id });
 
-    const open = await getJoinSectionData(idea.id);
+    const open = await getJoinSectionData(idea.id, TEST_NOW);
     expect(open).toMatchObject({
       ownerId: owner.id,
       closedReason: null,
@@ -75,17 +75,17 @@ describe("join request queries", () => {
     expect(open?.memberUserIds.sort()).toEqual([owner.id, member.id].sort());
 
     await startTeam(team.id);
-    expect((await getJoinSectionData(idea.id))?.closedReason).toBe("This team has already started.");
+    expect((await getJoinSectionData(idea.id, TEST_NOW))?.closedReason).toBe("This team has already started.");
     await db.idea.update({ where: { id: idea.id }, data: { status: "CLOSED" } });
-    expect((await getJoinSectionData(idea.id))?.closedReason).toBe("This idea is closed.");
-    expect(await getJoinSectionData("missing")).toBeNull();
+    expect((await getJoinSectionData(idea.id, TEST_NOW))?.closedReason).toBe("This idea is closed.");
+    expect(await getJoinSectionData("missing", TEST_NOW)).toBeNull();
   });
 
   it("getJoinSectionData says full when every role is filled", async () => {
     const owner = await createUser();
     const { idea, team, roleSlots } = await createIdeaWithTeam({ ownerId: owner.id, roles: ["A"] });
     await addMember({ teamId: team.id, userId: (await createUser()).id, roleSlotId: roleSlots[0]!.id });
-    expect((await getJoinSectionData(idea.id))?.closedReason).toBe("This team is full.");
+    expect((await getJoinSectionData(idea.id, TEST_NOW))?.closedReason).toBe("This team is full.");
   });
 
   it("getViewerGateStatus reads the stored status", async () => {

@@ -9,6 +9,7 @@ const DURING_WEEKEND = new Date("2026-01-10T15:00:00.000Z");
 const AFTER_WEEKEND = new Date("2026-01-14T09:00:00.000Z");
 
 const TEAM_ID = "team_1";
+const IDEA_ID = "idea_1";
 
 function at(now: Date) {
   return { now: () => new Date(now) };
@@ -17,6 +18,8 @@ function at(now: Date) {
 function input(overrides: Partial<NextStepInput> = {}): NextStepInput {
   return {
     teamId: TEAM_ID,
+    ideaId: IDEA_ID,
+    ideaOpen: true,
     status: "FORMING",
     hasGoal: false,
     hasDemo: false,
@@ -96,15 +99,32 @@ describe("nextStep: after the weekend", () => {
     });
   });
 
-  it("a team that never started says so, with or without a goal, for owner and member", () => {
+  // F-18: the owner of a missed idea (open, never started) is told to move it or close it.
+  // Before F-18 the owner also got "never started"; members and closed ideas still do.
+  it("a team that never started says so, with or without a goal, for members", () => {
     for (const hasGoal of [true, false]) {
-      for (const isOwner of [true, false]) {
-        expect(nextStep(input({ hasGoal, isOwner }), at(AFTER_WEEKEND))).toEqual({
-          sentence: "The weekend is over and the team never started",
-          href: null,
-        });
-      }
+      expect(nextStep(input({ hasGoal, isOwner: false }), at(AFTER_WEEKEND))).toEqual({
+        sentence: "The weekend is over and the team never started",
+        href: null,
+      });
     }
+  });
+
+  it("the owner of a missed idea is told to move it or close it, with a link to the idea's owner controls", () => {
+    for (const hasGoal of [true, false]) {
+      expect(nextStep(input({ hasGoal }), at(AFTER_WEEKEND))).toEqual({
+        sentence: "Move it to the next weekend or close it",
+        href: `/ideas/${IDEA_ID}#owner-controls-title`,
+      });
+    }
+    expect(NEXT_STEP.moveOrClose).toBe("Move it to the next weekend or close it");
+  });
+
+  it("a closed idea whose team never started is not offered the move", () => {
+    expect(nextStep(input({ ideaOpen: false }), at(AFTER_WEEKEND))).toEqual({
+      sentence: "The weekend is over and the team never started",
+      href: null,
+    });
   });
 });
 
@@ -118,7 +138,11 @@ describe("nextStep: the Monday 00:00 UTC boundary", () => {
 
   it("exactly at Monday 00:00 UTC the weekend is over", () => {
     expect(nextStep(started, at(new Date(MONDAY_MS))).sentence).toBe("Confirm who took part");
-    expect(nextStep(input(), at(new Date(MONDAY_MS))).sentence).toBe("The weekend is over and the team never started");
+    expect(nextStep(input({ isOwner: false }), at(new Date(MONDAY_MS))).sentence).toBe(
+      "The weekend is over and the team never started",
+    );
+    expect(nextStep(input(), at(new Date(MONDAY_MS))).sentence).toBe("Move it to the next weekend or close it");
+    expect(nextStep(input(), at(new Date(MONDAY_MS - 1))).sentence).toBe("Set the goal");
   });
 
   it("1 ms after Monday 00:00 UTC the weekend is over", () => {

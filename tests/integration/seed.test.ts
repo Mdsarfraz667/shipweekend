@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { assertDevDatabase, isDevDatabaseName } from "../../prisma/seed/guard";
 import { countSeedRows, seedDatabase } from "../../prisma/seed/run";
+import { isWeekendOver } from "@/lib/dates";
 import { computeReliability } from "@/lib/reliability";
 import { getReliabilityForUser } from "@/server/queries/participation";
 import { db } from "@/server/db";
@@ -58,11 +59,16 @@ describe("seed", () => {
       include: { team: { include: { demo: true, _count: { select: { tasks: true, progressUpdates: true, confirmations: true } } } }, joinRequests: true },
     });
     expect(ideas.some((i) => i.status === "CLOSED")).toBe(true);
-    const open = ideas.filter((i) => i.status === "OPEN" && i.team?.status === "FORMING");
+    const open = ideas.filter((i) => i.status === "OPEN" && i.team?.status === "FORMING" && i.id !== "seed_idea_missed");
     expect(open.some((i) => i.joinRequests.some((r) => r.status === "PENDING"))).toBe(true);
     expect(open.every((i) => i.weekendDate.getTime() > NOW.getTime())).toBe(true);
     expect(open.every((i) => i.weekendDate.getUTCDay() === 6)).toBe(true);
     expect(ideas.some((i) => i.team?.status === "FORMING" && i.team.goal)).toBe(true);
+    // F-18: one missed idea (weekend over, never started) with a member and a pending request.
+    const missed = ideas.find((i) => i.id === "seed_idea_missed");
+    expect(missed).toMatchObject({ status: "OPEN", team: { status: "FORMING", memberCount: 2 } });
+    expect(missed && isWeekendOver(missed.weekendDate, NOW)).toBe(true);
+    expect(missed?.joinRequests.filter((r) => r.status === "PENDING")).toHaveLength(1);
     const started = ideas.find((i) => i.team?.status === "STARTED" && i.weekendDate > NOW);
     expect(started?.team?._count.tasks).toBeGreaterThan(0);
     expect(started?.team?._count.progressUpdates).toBeGreaterThan(0);

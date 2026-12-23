@@ -165,6 +165,14 @@ export function seedTeams(now: Date): SeedTeam[] {
       roles: [{ name: "Frontend", memberKey: "gia" }, { name: "Backend" }],
     },
     {
+      key: "missed", stage: "MISSED: last weekend passed before the team started, 1 member, 1 pending request", ownerKey: "kai",
+      title: "Flaky test finder", problem: "Teams rerun the same failing test five times and never write down which ones are flaky.",
+      stack: ["javascript", "testing"], weekendDate: w.lastEnded, createdAt: addUtcDays(w.lastEnded, -5), ideaStatus: "OPEN", teamStatus: "FORMING",
+      goal: "upload test reports and see which tests fail at random",
+      roles: [{ name: "Backend", memberKey: "dan" }, { name: "Frontend" }],
+      pending: [{ userKey: "eve", roleIndex: 1, message: "I would like to build the report page." }],
+    },
+    {
       key: "started", stage: "STARTED, FULL (4 members), tasks and updates", ownerKey: "eve",
       title: "Pull request review reminders", problem: "Pull requests wait days for review because nobody notices them in the notification flood.",
       stack: ["typescript", "nodejs", "postgres"], weekendDate: w.upcoming, createdAt: addUtcDays(now, -5), ideaStatus: "OPEN", teamStatus: "STARTED",

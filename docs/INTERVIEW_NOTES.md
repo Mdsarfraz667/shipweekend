@@ -807,3 +807,55 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    failing query, 404, no team text). Playwright on desktop and phone: two signed-in
    members in two browsers, a signed-out visitor, typed text and focus surviving, axe,
    320 px.
+
+## 18. A weekend that has passed (F-18)
+
+**What it is**
+- An idea is "missed" when its weekend is over and its team never started. Before this
+  feature people could still ask to join it, be accepted, and even start the team, and
+  then nobody could add a task. Now the server refuses all three.
+- The owner gets one button, "Move to the next weekend", on the idea page and on the
+  dashboard. It keeps the team and the pending requests and tells those people.
+
+**How it works**
+- **One rule for time.** `isWeekendOver` (Monday 00:00 UTC) is the only definition.
+- **Checks under the lock.** Request, accept, start and move all lock the same Team row
+  (`SELECT … FOR UPDATE`), then read the state again, then decide. The clock is
+  `deps.now()`, so tests can stand one millisecond before or after the end.
+- **The client sends no date.** The form has only the idea id. The server works out the
+  coming Saturday with a pure function.
+- **Two clicks at once.** The second call waits for the lock, then sees a weekend that is
+  not over, and is refused. The date moves once and people are told once.
+- **Notifications in the same transaction.** Either the date moves and people are told, or
+  neither happens.
+- **Focus.** After the move the button is gone. The result message takes the focus, so a
+  keyboard or screen-reader user does not lose their place.
+
+**Alternatives rejected**
+- *Move every missed idea automatically.* The team may not be free next weekend.
+- *A date field on the button.* The edit form already has one. One click is the common case.
+- *A scheduled job that closes missed ideas.* It needs a scheduler and it loses the team.
+
+**What could go wrong**
+- The edit form can also change the date of a missed idea, and it does not notify anyone.
+- An old "moved to" notification shows the idea's current date if the date changes again,
+  because the text is built when it is read.
+- An owner can move the same idea week after week. There is no limit.
+
+**What I would do at scale**
+- Store the new date on the notification, so its text never changes.
+- Remind the owner on Monday that the idea was missed.
+
+**Likely interview questions**
+1. *Why check on the server if the form is hidden?* A page can be old, and a request can be
+   made by hand. Hiding a button is not a permission check.
+2. *Why check inside the transaction?* A check before the lock can be out of date when the
+   write happens. After the lock nobody else can change the team until we commit.
+3. *Why can a started team not be moved?* After the start the record is fixed: tasks,
+   updates and reliability all belong to that weekend.
+4. *What does the migration do?* It adds one value to a PostgreSQL enum. It changes no rows
+   and removes nothing.
+5. *How is it tested?* Unit: Saturday at week edges and year end. Integration on
+   PostgreSQL: each refusal at the end and just after it, each success just before, every
+   refused move, exact notifications, two moves at once. Playwright on desktop and phone:
+   owner, visitor, member, keyboard only, an old page, axe, 320 px.

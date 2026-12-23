@@ -56,6 +56,8 @@ enum NotificationType {
   JOIN_REQUEST_DECLINED
   TEAM_STARTED
   DEMO_SUBMITTED
+  /// F-18: the owner moved a missed idea to the next weekend (docs/DECISIONS.md D-026).
+  IDEA_RESCHEDULED
 }
 
 /// F-16: what a GitHub webhook delivery was (docs/DECISIONS.md D-024).

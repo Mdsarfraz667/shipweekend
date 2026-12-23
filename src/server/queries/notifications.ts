@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import type { NotificationType, Prisma } from "@/generated/prisma/client";
+import { formatWeekendDate } from "@/lib/format-date";
 import { NOTIFICATIONS_MAX_PAGE, NOTIFICATIONS_PAGE_SIZE } from "@/config/notifications";
 import { db } from "@/server/db";
 
@@ -54,7 +55,7 @@ const notificationSelect = {
   ideaId: true,
   teamId: true,
   actor: { select: { name: true, username: true } },
-  idea: { select: { title: true } },
+  idea: { select: { title: true, weekendDate: true } },
   team: { select: { idea: { select: { id: true, title: true } } } },
 } satisfies Prisma.NotificationSelect;
 
@@ -86,6 +87,8 @@ export function notificationText(row: NotificationRow): string {
       return `${actor} started the team for ${ideaPhrase(row, "your idea")}. The weekend build is on.`;
     case "DEMO_SUBMITTED":
       return `${actor} submitted the demo for ${ideaPhrase(row, "your team")}.`;
+    case "IDEA_RESCHEDULED":
+      return `${actor} moved ${ideaPhrase(row, "an idea")} to ${row.idea ? formatWeekendDate(row.idea.weekendDate) : "a later weekend"}.`;
   }
 }
 
