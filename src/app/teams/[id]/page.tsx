@@ -6,6 +6,7 @@ import { DemoSlot } from "@/components/teams/demo-slot";
 import { MembersList } from "@/components/teams/members-list";
 import { ParticipationSlot } from "@/components/teams/participation-slot";
 import { RepoActivitySection, type WebhookSetup } from "@/components/teams/repo-activity";
+import { LiveUpdates } from "@/components/teams/live-updates";
 import { GoalSection, LinksSection } from "@/components/teams/plan-section";
 import { TeamHeader } from "@/components/teams/team-header";
 import { TasksSection, UpdatesSection } from "@/components/teams/work-sections";
@@ -45,6 +46,9 @@ export default async function TeamPage({ params }: PageProps<"/teams/[id]">) {
   return (
     <div className="space-y-8">
       <TeamHeader idea={idea} team={team} />
+
+      {/* F-17: nothing can change once the weekend is over, so no live stream then. */}
+      {team.weekendOver ? null : <LiveUpdates teamId={team.id} />}
 
       {team.weekendOver ? (
         <p role="note" className="rounded-md border border-line bg-sunken px-4 py-3 text-sm text-ink-muted" data-testid="weekend-over-note">

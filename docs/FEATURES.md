@@ -301,4 +301,5 @@ page already shows.
   typed in the other's form survives the refresh; the "Live" indicator; a signed-out
   visitor also gets the refresh but never the chat link; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built on `feat/17-live-team`: `GET /api/teams/[id]/live` (SSE, version only), one snapshot query in `src/server/queries/live.ts`, the "Live" line on the team page (D-025). No schema change, no new dependency.
+One small difference from the design: the chat link's text is not part of the version input; a change to it is seen through `Team.updatedAt`, so the private link never enters the hash. Tested with unit, PostgreSQL integration and Playwright (desktop + phone, two browsers) tests on the local dev server only; not measured under real load or behind a real proxy. Not merged or tagged yet.
