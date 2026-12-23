@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createLogger } from "@/lib/logger";
 import { requireUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import type { Result } from "@/server/result";
@@ -18,13 +19,14 @@ export type NotificationFormState = {
 };
 
 const RETURN_TO = "/notifications";
+const log = createLogger("notifications");
 const UNEXPECTED = "Something went wrong. Please try again.";
 
 async function run<T>(label: string, call: () => Promise<Result<T>>): Promise<Result<T>> {
   try {
     return await call();
   } catch (error) {
-    console.error(`[notifications] ${label} failed`, error);
+    log.error(`${label} failed`, { error });
     return { ok: false, error: { code: "INTERNAL", message: UNEXPECTED } };
   }
 }

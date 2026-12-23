@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { LIVE_POLL_TIMEOUT_MS, LIVE_VERSION_EVENT, type LiveClientTiming } from "@/config/live";
+import { createLogger } from "@/lib/logger";
+
+const log = createLogger("live");
 
 /**
  * Browser side of the live team page (F-17, D-029), without React so it can be unit tested
@@ -155,7 +158,7 @@ class TeamLiveConnection {
   }
 
   private onStreamVersion(data: string): void {
-    if (!this.takeVersion(data)) return console.warn("[live] ignored an unexpected message from the live stream");
+    if (!this.takeVersion(data)) return log.warn("ignored an unexpected message from the live stream");
     if (this.deliveringSince !== null) return;
     this.deliveringSince = Date.now();
     clearTimeout(this.watchdog);
@@ -235,7 +238,7 @@ class TeamLiveConnection {
   private reportPoll(failure: string | null): void {
     this.options.onState(failure === null ? "polling" : "reconnecting");
     if (failure !== null && !this.pollFailureReported) {
-      console.warn("[live] could not check for updates, trying again:", failure);
+      log.warn("could not check for updates, trying again", { failure });
     }
     this.pollFailureReported = failure !== null;
   }

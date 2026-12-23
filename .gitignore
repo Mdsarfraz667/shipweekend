@@ -35,3 +35,7 @@ next-env.d.ts
 # env files: never commit real values
 .env*
 !.env.example
+
+# database dumps (docs/BACKUP.md): user data and OAuth tokens, never commit
+*.dump
+*.dump.partial

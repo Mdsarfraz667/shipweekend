@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createLogger } from "@/lib/logger";
 import { requireUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import type { ErrorCode, Result } from "@/server/result";
@@ -27,6 +28,7 @@ export type DecisionState = {
   message?: string;
 };
 
+const log = createLogger("join");
 const UNEXPECTED = "Something went wrong. Please try again.";
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -53,7 +55,7 @@ async function run<T>(label: string, call: () => Promise<Result<T>>): Promise<Re
   try {
     return await call();
   } catch (error) {
-    console.error(`[join] ${label} failed`, error);
+    log.error(`${label} failed`, { error });
     return { ok: false, error: { code: "INTERNAL", message: UNEXPECTED } };
   }
 }
