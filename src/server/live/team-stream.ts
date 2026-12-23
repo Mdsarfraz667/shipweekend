@@ -13,6 +13,8 @@ export type TeamStreamOptions = {
   signal: AbortSignal;
   /** Called once with the error when a version check fails; must not log team content. */
   onError: (error: unknown) => void;
+  /** Called exactly once, however the stream ends: time limit, disconnect, cancel or error. */
+  onRelease?: () => void;
 };
 
 const encoder = new TextEncoder();
@@ -38,6 +40,7 @@ class TeamLiveStreamState {
     signal.addEventListener("abort", this.onAbort, { once: true });
     this.send(sseRetry(limits.retryMs));
     this.send(sseVersionEvent(this.lastVersion));
+    if (this.closed) return;
     this.scheduleCheck();
     this.heartbeatTimer = setInterval(() => this.send(sseComment("heartbeat")), limits.heartbeatMs);
     this.deadlineTimer = setTimeout(() => this.finish(), limits.maxDurationMs);
@@ -45,11 +48,13 @@ class TeamLiveStreamState {
 
   /** Stops every timer and listener. Safe to call more than once. */
   release(): void {
+    if (this.closed) return;
     this.closed = true;
     clearTimeout(this.checkTimer);
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.deadlineTimer);
     this.options.signal.removeEventListener("abort", this.onAbort);
+    this.options.onRelease?.();
   }
 
   private finish(): void {
@@ -63,7 +68,13 @@ class TeamLiveStreamState {
   }
 
   private send(text: string): void {
-    if (!this.closed) this.controller?.enqueue(encoder.encode(text));
+    if (this.closed) return;
+    try {
+      this.controller?.enqueue(encoder.encode(text));
+    } catch {
+      // The runtime closed or errored the stream without telling us: nobody is reading.
+      this.finish();
+    }
   }
 
   /** The next check is planned only after the previous one finished: no pile-up. */
@@ -80,7 +91,7 @@ class TeamLiveStreamState {
         this.lastVersion = version;
         this.send(sseVersionEvent(version));
       }
-      this.scheduleCheck();
+      if (!this.closed) this.scheduleCheck();
     } catch (error) {
       if (this.closed) return;
       this.options.onError(error);
