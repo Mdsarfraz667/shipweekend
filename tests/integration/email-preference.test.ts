@@ -98,7 +98,8 @@ describe("unsubscribe link", () => {
     const user = await createUser();
     const forged = signUnsubscribeToken(user.id, "another-secret");
     expect((await post(forged, ONE_CLICK)).status).toBe(400);
-    expect((await post(forged, PAGE_FORM)).status).toBe(303);
+    const back = await post(forged, PAGE_FORM);
+    expect([back.status, back.headers.get("location")]).toEqual([303, "/unsubscribe"]);
     expect((await post(user.id, ONE_CLICK)).status).toBe(400);
     expect(await wantsEmail(user.id)).toBe(true);
     for (const token of [forged, user.id, undefined]) {
@@ -106,6 +107,32 @@ describe("unsubscribe link", () => {
       expect(html).toContain("This link does not work");
       expect(html).not.toContain("<form");
     }
+  });
+
+  it.each([
+    ["empty", ""],
+    ["a NUL byte", `\u0000.${"A".repeat(43)}`],
+    ["not an id", `a/../b.${"A".repeat(43)}`],
+    ["over-long", `${"a".repeat(100_000)}.${"A".repeat(43)}`],
+    ["an extra part", `abc.${"A".repeat(43)}.x`],
+    ["a lone surrogate", "\uD800"],
+  ])("refuses a malformed token before any database read: %s", async (_name, token) => {
+    const reads = vi.spyOn(db.user, "findUnique");
+    const writes = vi.spyOn(db.user, "updateMany");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const url = new URL("http://localhost/api/unsubscribe");
+    url.searchParams.set("token", token);
+    expect((await POST(new Request(url, { method: "POST", body: ONE_CLICK }))).status).toBe(400);
+    expect((await POST(new Request(url, { method: "POST", body: PAGE_FORM }))).status).toBe(303);
+    expect(await renderPage(token)).toContain("This link does not work");
+    expect(reads).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("shows the 'not valid' page when the token parameter is repeated", async () => {
+    const props = { params: Promise.resolve({}), searchParams: Promise.resolve({ token: ["a", "b"] }) };
+    expect(renderToStaticMarkup(await UnsubscribePage(props))).toContain("This link does not work");
   });
 
   it("refuses an oversized body", async () => {

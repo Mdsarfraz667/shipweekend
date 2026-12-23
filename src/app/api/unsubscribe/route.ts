@@ -31,7 +31,8 @@ export async function POST(request: Request): Promise<Response> {
     const result = await unsubscribeByToken(token);
     if (fromPage) {
       // Relative, so the Host header never decides where the browser goes.
-      const location = `/unsubscribe?token=${encodeURIComponent(token)}`;
+      // A refused token is not echoed: it can be any text of any length.
+      const location = result.ok ? `/unsubscribe?token=${encodeURIComponent(token)}` : "/unsubscribe";
       return new Response(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store" } });
     }
     return result.ok ? plain(200, "Emails are off.") : plain(400, result.error.message);
