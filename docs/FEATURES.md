@@ -363,4 +363,6 @@ want to try next week).
   `/ideas`; a visitor sees the notice and no request form; a member sees the
   notification; keyboard only; axe; 320px.
 
-**Outcome.** (pending)
+**Outcome.** Built on `feat/18-missed-weekend`: error code `WEEKEND_OVER`, `rescheduleIdea`, the owner's button on the idea page and dashboard, one migration (`20261223021307_idea_rescheduled`), one missed seed idea (D-026).
+Differences from the text above: the home page has no count, only a list of open ideas, so that list is what is tested; browse already left missed ideas out, so only tests were added there; the Playwright tests make their own missed ideas instead of using the seed one. Also added: the team page shows a note instead of the start button once the weekend has passed.
+Tested with unit, PostgreSQL integration and Playwright (desktop + phone) tests on the local dev server only. Known limit: changing the date in the edit form sends no notification. Not merged or tagged yet.

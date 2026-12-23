@@ -45,6 +45,13 @@ code that changes when the team's data changes; the page then asks the server to
 it again, with the same rules as a normal page load. Nothing can be written through the
 stream. See `docs/DECISIONS.md` D-025.
 
+**A weekend that has passed (F-18).** If the weekend ends (Monday 00:00 UTC) before the team
+starts, the idea is "missed". The server then refuses new requests, accepts and starts, and
+the idea is not listed on `/ideas` or the home page. The owner can press "Move to the next
+weekend" on the idea page or the dashboard: the date becomes the coming Saturday (UTC), the
+team and its pending requests stay, and those people get a notification. A started team can
+never be moved.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
@@ -154,12 +161,12 @@ for the login, account creation date and contribution calendar. The token is sto
 ## Seed data
 
 `pnpm db:seed` (`prisma/seed.ts`, also run by `pnpm exec prisma db seed`) fills the
-development database with 11 users whose usernames start with `seed-` and seven ideas, one
+development database with 11 users whose usernames start with `seed-` and eight ideas, one
 per stage: open with pending requests, open with one role filled, closed, forming with a
-goal, started and full (4 members, tasks, updates), shipped last weekend with a demo in the
+goal, missed (last weekend passed before the team started), started and full (4 members, tasks, updates), shipped last weekend with a demo in the
 gallery, and a started team from two weekends ago with participation answers (so profiles
-show reliability scores). Dates are computed from the current time, so open ideas are
-always on an upcoming Saturday.
+show reliability scores). Dates are computed from the current time, so open ideas (except
+the missed one) are always on an upcoming Saturday.
 
 It is idempotent: it deletes every `seed-` user (cascading to their ideas and teams) and
 recreates the same rows with the same ids. It also adds notifications that match the seeded
@@ -174,7 +181,7 @@ Usernames to try with the test sign-in (pick the matching gate option):
 | `seed-eve` | Passes | Owner of the full, started team (tasks, updates, demo form, 4 repo activity events) |
 | `seed-finn` | Passes | Shipped demo in the gallery, reliability score on `/u/seed-finn` |
 | `seed-ben` | Passes | "Your request: Pending" on seed-ana's idea; owner of an open idea with one role filled |
-| `seed-kai` | Passes | Member of seed-eve's team; the join form on seed-ben's open idea |
+| `seed-kai` | Passes | Owner of a missed idea with the "Move to the next weekend" button; member of seed-eve's team; the join form on seed-ben's open idea |
 | `seed-hugo` | Fails the gate | Failing gate table on `/settings/profile`, no join form |
 | `seed-jo` | Unchecked | Gate not checked yet | It refuses to run when `NODE_ENV=production` or
 when the connected database's name (`SELECT current_database()`) does not contain `dev`,

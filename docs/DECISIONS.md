@@ -417,3 +417,33 @@ Known limits: each open page holds one HTTP connection and one timer on the serv
 serverless hosts may cut long responses earlier than 5 minutes (the browser reconnects).
 A change to a member's profile (name, picture) does not change the version. Two changes
 inside the same 3 seconds give one refresh. Not measured under real load.
+
+## D-026 A missed weekend is refused on the server and moved by the owner (F-18)
+An idea is "missed" when it is OPEN, its team is still FORMING and its weekend is over
+(`isWeekendOver`, Monday 00:00 UTC, the same rule as everywhere else). `isMissed` in
+`src/lib/missed-weekend.ts` combines the three; it does not define the time again.
+
+- **Refusals.** `requestToJoin`, `acceptRequest` and `startTeam` answer with the new error
+  code `WEEKEND_OVER`. The check is inside each locked transaction and uses `deps.now()`.
+  Task and update writes after the weekend keep their older code (`RULE_VIOLATION`).
+  Declining a request still works on a missed idea.
+- **Moving.** `rescheduleIdea` takes only an idea id. It locks the Team row, reads the state
+  again and sets the date to `nextSaturday(now)`: strictly after today, so on a Saturday it
+  is the Saturday one week later. The idea form has the same rule. A second call that
+  waited for the lock sees the new date and is refused, so the date moves once.
+- **Who is told.** One `IDEA_RESCHEDULED` notification per member and per pending requester,
+  in the same transaction, none for the owner. The enum value is one migration
+  (`20261223021307_idea_rescheduled`). Notification text is built when it is read (D-021),
+  so an old notification shows the idea's date as it is now, not the date it had then.
+- **Browse needed no change.** It already lists only Saturdays from today on, and a weekend
+  that is over always has an earlier Saturday. Tests now hold this in place.
+- **Shared lock module.** `join-requests.ts` was over 400 lines. The Team row lock and the
+  database error translation moved, unchanged, to `src/server/services/team-lock.ts`.
+
+Rejected: moving missed ideas automatically (the team may not be free next weekend);
+letting the owner pick a date here (the edit form already does that); closing missed ideas
+with a scheduled job (it needs a scheduler, and it loses the team).
+
+Known limits: the owner can also change the date of a missed idea in the edit form, and
+that path sends no notification. The Accept button is still shown on a missed idea; the
+server refuses with a plain message.
