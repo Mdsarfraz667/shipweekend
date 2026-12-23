@@ -8,6 +8,7 @@ import {
   expectPageStructure,
   expectVisibleFocus,
   signInAs,
+  uniqueUsername,
 } from "./helpers";
 import { seedUser } from "./seed";
 
@@ -36,7 +37,7 @@ async function wantsEmail(db: Pool, userId: string): Promise<boolean> {
 }
 
 test("the email switch works by keyboard and keeps its value", async ({ page, db }) => {
-  const address = `long.address.for.wrapping.${Date.now()}@private.example.test`;
+  const address = `long.address.for.wrapping.${uniqueUsername("mail")}@private.example.test`;
   const user = await seedUser(db, { prefix: "mail", email: address });
   await signInAs(page, user.username, "PASSED", { callbackUrl: "/settings/profile", timeout: SLOW.timeout });
 
@@ -47,7 +48,11 @@ test("the email switch works by keyboard and keeps its value", async ({ page, db
   await audit(page, /^Profile settings/);
 
   for (const on of [false, true]) {
+    // Arrive with real key presses: the browser shows no focus ring for a scripted focus after a click.
     await box.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(box).toBeFocused();
     await expectVisibleFocus(page);
     await page.keyboard.press("Space");
     await page.keyboard.press("Tab");
@@ -62,7 +67,7 @@ test("the email switch works by keyboard and keeps its value", async ({ page, db
 });
 
 test("the unsubscribe link works signed out: opening it changes nothing, the button does", async ({ page, db }) => {
-  const user = await seedUser(db, { prefix: "unsub", email: `unsub-${Date.now()}@private.example.test` });
+  const user = await seedUser(db, { prefix: "unsub", email: `${uniqueUsername("unsub")}@private.example.test` });
   const link = `/unsubscribe?token=${signUnsubscribeToken(user.id, SECRET)}`;
 
   await page.goto(link, SLOW);
