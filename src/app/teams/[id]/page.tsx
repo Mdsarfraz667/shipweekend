@@ -67,7 +67,7 @@ export default async function TeamPage({ params }: PageProps<"/teams/[id]">) {
       <div className="grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <div className="min-w-0 space-y-6">
           <Card>
-            <GoalSection team={team} isOwner={viewer.isOwner} />
+            <GoalSection team={team} isOwner={viewer.isOwner} ideaId={idea.id} />
           </Card>
           <Card>
             <TasksSection teamId={team.id} tasks={tasks} members={members} isMember={viewer.isMember} weekendOver={team.weekendOver} />

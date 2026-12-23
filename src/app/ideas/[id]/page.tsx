@@ -12,6 +12,7 @@ import { IdeaFitSection } from "@/components/matching/idea-fit-section";
 import { weekendCountdown } from "@/lib/countdown";
 import { formatWeekendDate } from "@/lib/format-date";
 import { ideaAvailability } from "@/lib/idea-availability";
+import { isMissed } from "@/lib/missed-weekend";
 import { getCurrentUser } from "@/server/auth/session";
 import { getDeps } from "@/server/deps";
 import { getIdeaDetail, isEditable } from "@/server/queries/ideas";
@@ -35,6 +36,7 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
     { ...idea, openSlots: idea.roleSlots.filter((slot) => slot.member === null).length },
     now,
   );
+  const missed = isMissed({ ...idea, teamStatus: idea.team?.status ?? null }, now);
   // A closed idea will not run, so it gets no "Starts in…" — only "Ended…" once the date has passed.
   const countdown = weekendCountdown(idea.weekendDate, now);
   const showCountdown = availability !== "CLOSED" || countdown.phase === "after";
@@ -88,11 +90,12 @@ export default async function IdeaPage({ params }: PageProps<"/ideas/[id]">) {
         <RoleSlotList slots={idea.roleSlots} acceptingRequests={availability === "OPEN"} />
       </section>
 
-      <IdeaFitSection ideaId={idea.id} viewerId={user?.id ?? null} />
+      {/* Nobody can ask for a role on a missed idea, so "how you fit" would be misleading. */}
+      {missed ? null : <IdeaFitSection ideaId={idea.id} viewerId={user?.id ?? null} />}
 
       <JoinSection ideaId={idea.id} />
 
-      {isOwner ? <OwnerControls ideaId={idea.id} editable={isEditable(idea)} /> : null}
+      {isOwner ? <OwnerControls ideaId={idea.id} title={idea.title} editable={isEditable(idea)} canReschedule={missed} /> : null}
     </article>
   );
 }

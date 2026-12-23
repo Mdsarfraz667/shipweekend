@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { GOAL_PREFIX } from "@/config/teams";
 import type { TeamPage } from "@/server/queries/teams";
 import { ExternalLink } from "./external-link";
@@ -7,6 +8,7 @@ import { ConnectRepoActivity, type WebhookSetup } from "./repo-activity";
 import { StartTeamForm } from "./start-team-form";
 
 type PlanSectionProps = { team: TeamPage["team"]; isOwner: boolean };
+type GoalSectionProps = PlanSectionProps & { ideaId: string };
 type LinksSectionProps = PlanSectionProps & {
   isMember: boolean;
   /** F-16 webhook instructions for the owner. Never contains the secret itself. */
@@ -17,7 +19,7 @@ type LinksSectionProps = PlanSectionProps & {
  * Goal + start button. While the team is FORMING the owner gets the edit form;
  * starting locks the goal in (updateTeamSettings refuses goal changes after that).
  */
-export function GoalSection({ team, isOwner }: PlanSectionProps) {
+export function GoalSection({ team, isOwner, ideaId }: GoalSectionProps) {
   return (
     <section aria-labelledby="goal-heading" className="space-y-4">
       <h2 id="goal-heading" className="text-xl">
@@ -37,7 +39,13 @@ export function GoalSection({ team, isOwner }: PlanSectionProps) {
         <>
           <GoalForm teamId={team.id} goal={team.goal} />
           <div className="border-t border-line pt-4">
-            <StartTeamForm teamId={team.id} hasGoal={Boolean(team.goal)} />
+            {team.weekendOver ? (
+              <p className="text-sm text-ink-muted">
+                This weekend has passed, so the team cannot start. <Link href={`/ideas/${ideaId}`}>Go to your idea</Link>.
+              </p>
+            ) : (
+              <StartTeamForm teamId={team.id} hasGoal={Boolean(team.goal)} />
+            )}
           </div>
         </>
       ) : null}

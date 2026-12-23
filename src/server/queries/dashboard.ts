@@ -4,6 +4,7 @@ import { TEAM_MAX_MEMBERS } from "@/config/ideas";
 import { isWeekendOver } from "@/lib/dates";
 import { ideaAvailability, type IdeaAvailability } from "@/lib/idea-availability";
 import type { MatchResult } from "@/lib/matching";
+import { isMissed } from "@/lib/missed-weekend";
 import { nextStep, type NextStep } from "@/lib/next-step";
 import { teamDisplayStatus, type TeamDisplayStatus } from "@/lib/team-phase";
 import { db } from "@/server/db";
@@ -42,6 +43,8 @@ export type DashboardIdea = {
   memberCount: number;
   maxMembers: number;
   pendingCount: number;
+  /** F-18: the weekend passed and the team never started, so the owner can move it. */
+  canReschedule: boolean;
 };
 
 export type DashboardTeam = {
@@ -148,6 +151,7 @@ async function loadIdeas(viewerId: string, now: Date): Promise<Capped<DashboardI
     memberCount: row.team?.memberCount ?? 1,
     maxMembers: TEAM_MAX_MEMBERS,
     pendingCount: row._count.joinRequests,
+    canReschedule: isMissed({ status: row.status, weekendDate: row.weekendDate, teamStatus: row.team?.status ?? null }, now),
   }));
   return capped(items, total);
 }
@@ -187,7 +191,7 @@ async function loadTeams(viewerId: string, deps: Pick<Deps, "now">): Promise<Cap
             status: true,
             goal: true,
             memberCount: true,
-            idea: { select: { id: true, title: true, weekendDate: true } },
+            idea: { select: { id: true, title: true, weekendDate: true, status: true } },
             demo: { select: { id: true } },
             // The viewer's own "took part?" answers on this team.
             _count: { select: { confirmations: { where: { confirmerId: viewerId } } } },
@@ -206,7 +210,7 @@ async function loadTeams(viewerId: string, deps: Pick<Deps, "now">): Promise<Cap
     const counts = tasks.get(team.id) ?? { done: 0, total: 0 };
     return {
       id: team.id,
-      idea: team.idea,
+      idea: { id: team.idea.id, title: team.idea.title, weekendDate: team.idea.weekendDate },
       isOwner,
       roleName: isOwner ? "Owner" : (roleSlot?.name ?? "Member"),
       displayStatus: teamDisplayStatus(team.status, isWeekendOver(team.idea.weekendDate, now)),
@@ -218,6 +222,8 @@ async function loadTeams(viewerId: string, deps: Pick<Deps, "now">): Promise<Cap
       next: nextStep(
         {
           teamId: team.id,
+          ideaId: team.idea.id,
+          ideaOpen: team.idea.status === "OPEN",
           status: team.status,
           hasGoal: Boolean(team.goal),
           hasDemo,

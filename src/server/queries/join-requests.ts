@@ -1,6 +1,8 @@
 import "server-only";
 import { JOIN_LIMITS } from "@/config/join";
 import type { GateStatus, JoinRequestStatus } from "@/generated/prisma/client";
+import { isWeekendOver } from "@/lib/dates";
+import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import { db } from "@/server/db";
 
 /** Read-only data for the join UI on /ideas/[id]. Permission rules live in the service. */
@@ -17,13 +19,14 @@ export type JoinSectionData = {
 };
 
 /** Idea + team state needed to decide what the join section shows. Null when the idea does not exist. */
-export async function getJoinSectionData(ideaId: string): Promise<JoinSectionData | null> {
+export async function getJoinSectionData(ideaId: string, now: Date): Promise<JoinSectionData | null> {
   const idea = await db.idea.findUnique({
     where: { id: ideaId },
     select: {
       id: true,
       ownerId: true,
       status: true,
+      weekendDate: true,
       roleSlots: { orderBy: { position: "asc" }, select: { id: true, name: true, member: { select: { id: true } } } },
       team: { select: { status: true, memberCount: true, members: { select: { userId: true } } } },
     },
@@ -40,15 +43,23 @@ export async function getJoinSectionData(ideaId: string): Promise<JoinSectionDat
     closedReason: closedReason({
       ideaOpen: idea.status === "OPEN",
       teamForming: idea.team?.status === "FORMING",
+      weekendOver: isWeekendOver(idea.weekendDate, now),
       teamFull: memberCount >= JOIN_LIMITS.maxTeamSize,
       hasOpenRole: roles.some((role) => !role.filled),
     }),
   };
 }
 
-function closedReason(state: { ideaOpen: boolean; teamForming: boolean; teamFull: boolean; hasOpenRole: boolean }) {
+function closedReason(state: {
+  ideaOpen: boolean;
+  teamForming: boolean;
+  weekendOver: boolean;
+  teamFull: boolean;
+  hasOpenRole: boolean;
+}): string | null {
   if (!state.ideaOpen) return "This idea is closed.";
   if (!state.teamForming) return "This team has already started.";
+  if (state.weekendOver) return MISSED_MESSAGES.request;
   if (state.teamFull || !state.hasOpenRole) return "This team is full.";
   return null;
 }

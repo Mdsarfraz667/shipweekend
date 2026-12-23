@@ -1,12 +1,17 @@
 import "server-only";
 import { z } from "zod";
-import { JOIN_LIMITS, JOIN_TX } from "@/config/join";
-import { Prisma } from "@/generated/prisma/client";
+import { JOIN_LIMITS } from "@/config/join";
+import type { Prisma } from "@/generated/prisma/client";
+import { isWeekendOver } from "@/lib/dates";
+import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { requireEligibleDeveloper } from "@/server/gate/require";
-import { err, fromZodError, ok, type AppError, type Result } from "@/server/result";
+import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinedRows, notify } from "@/server/services/notifications";
+import { JoinAbort, lockTeam, MESSAGES, TEAM_LOCK_TX_OPTIONS, translateOrThrow, type LockedTeam } from "@/server/services/team-lock";
+
+export { translateJoinDbError } from "@/server/services/team-lock";
 
 /*
  * Join requests and the 4-member limit (docs/PLAN.md §4, §6; docs/notes/06-join.md).
@@ -44,88 +49,6 @@ export const requestToJoinSchema = z.object({
 export type RequestToJoinInput = z.input<typeof requestToJoinSchema>;
 
 const requestIdSchema = idSchema("Missing request.");
-
-// ---------------------------------------------------------------------------
-// Database error translation
-// ---------------------------------------------------------------------------
-
-/** Postgres SQLSTATE codes we expect under contention or when a constraint backstop fires. */
-const PG = {
-  uniqueViolation: "23505",
-  foreignKeyViolation: "23503",
-  checkViolation: "23514",
-  serializationFailure: "40001",
-  deadlockDetected: "40P01",
-  lockNotAvailable: "55P03",
-} as const;
-
-/** Prisma error codes that carry the same meaning when no SQLSTATE is attached. */
-const PRISMA = {
-  uniqueViolation: "P2002",
-  foreignKeyViolation: "P2003",
-  writeConflict: "P2034",
-  transactionApiError: "P2028",
-} as const;
-
-const MESSAGES = {
-  duplicate: "You have already requested to join this idea.",
-  slotFilled: "That role was just filled.",
-  teamFull: "This team is already full.",
-  busy: "Someone else is updating this team right now. Please try again.",
-  gone: "That idea or role no longer exists.",
-} as const;
-
-/** The SQLSTATE the pg driver adapter attaches to Prisma errors (meta.driverAdapterError.cause.originalCode). */
-function sqlState(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined;
-  const code = meta?.driverAdapterError?.cause?.originalCode;
-  return typeof code === "string" ? code : undefined;
-}
-
-/**
- * Turns an expected database failure into a typed Result. Returns null for anything
- * unexpected, which the caller re-throws (a real bug must not be hidden as a conflict).
- */
-export function translateJoinDbError(error: unknown): Result<never> | null {
-  if (error instanceof JoinAbort) return { ok: false, error: error.appError };
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
-
-  const state = sqlState(error);
-  if (state === PG.uniqueViolation || error.code === PRISMA.uniqueViolation) {
-    const target = JSON.stringify(error.meta ?? {});
-    if (target.includes("TeamMember_roleSlotId_key")) return err("CONFLICT", MESSAGES.slotFilled);
-    if (target.includes("JoinRequest_ideaId_userId_key")) return err("CONFLICT", MESSAGES.duplicate);
-    return err("CONFLICT", "That change conflicts with another one. Please reload and try again.");
-  }
-  if (state === PG.checkViolation) return err("RULE_VIOLATION", MESSAGES.teamFull);
-  if (state === PG.foreignKeyViolation || error.code === PRISMA.foreignKeyViolation) {
-    return err("NOT_FOUND", MESSAGES.gone);
-  }
-  if (
-    state === PG.lockNotAvailable ||
-    state === PG.deadlockDetected ||
-    state === PG.serializationFailure ||
-    error.code === PRISMA.writeConflict ||
-    error.code === PRISMA.transactionApiError
-  ) {
-    return err("CONFLICT", MESSAGES.busy);
-  }
-  return null;
-}
-
-/** Thrown inside a transaction to roll it back and return `appError` to the caller. */
-class JoinAbort extends Error {
-  constructor(readonly appError: AppError) {
-    super(appError.message);
-    this.name = "JoinAbort";
-  }
-}
-
-function translateOrThrow(error: unknown): Result<never> {
-  const translated = translateJoinDbError(error);
-  if (translated) return translated;
-  throw error;
-}
 
 // ---------------------------------------------------------------------------
 // requestToJoin
@@ -211,10 +134,11 @@ async function createRequestUnderLock(
   const { teamId, ideaId, roleSlotId, actorId, message, now } = args;
   const team = await lockTeam(tx, teamId);
   if (!team) return err("NOT_FOUND", "That idea does not exist.");
-  const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true, ownerId: true } });
+  const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true, ownerId: true, weekendDate: true } });
   if (!idea) return err("NOT_FOUND", "That idea does not exist.");
   if (idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
   if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
+  if (isWeekendOver(idea.weekendDate, now)) return err("WEEKEND_OVER", MISSED_MESSAGES.request);
 
   const slot = await tx.roleSlot.findUnique({
     where: { id: roleSlotId },
@@ -241,36 +165,12 @@ async function createRequestUnderLock(
 
 type Tx = Prisma.TransactionClient;
 
-/** Transaction settings for every transaction that locks a Team row (also used by startTeam). */
-export const TEAM_LOCK_TX_OPTIONS = {
-  maxWait: JOIN_TX.maxWaitMs,
-  timeout: JOIN_TX.timeoutMs,
-  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-} as const;
-
 /** Reads the request with the ids we need to find and lock its team. */
 async function findRequestForDecision(requestId: string) {
   return db.joinRequest.findUnique({
     where: { id: requestId },
     select: { ideaId: true, idea: { select: { ownerId: true, team: { select: { id: true } } } } },
   });
-}
-
-export type LockedTeam = { id: string; status: string; memberCount: number };
-
-/**
- * Step 1 of PLAN §6: lock the team row. Every accept/decline for this team queues here,
- * so the reads that follow cannot be invalidated by another decision before we commit.
- * `lock_timeout` makes a stuck wait fail fast (55P03) instead of hanging.
- */
-export async function lockTeam(tx: Tx, teamId: string): Promise<LockedTeam | null> {
-  await tx.$queryRaw`SELECT set_config('lock_timeout', ${`${JOIN_TX.lockTimeoutMs}ms`}, true)`;
-  const rows = await tx.$queryRaw<LockedTeam[]>`
-    SELECT "id", "status"::text AS "status", "memberCount"
-      FROM "Team"
-     WHERE "id" = ${teamId}
-       FOR UPDATE`;
-  return rows[0] ?? null;
 }
 
 /** The request as seen under the team lock. */
@@ -283,7 +183,7 @@ async function readRequestUnderLock(tx: Tx, requestId: string) {
       userId: true,
       ideaId: true,
       roleSlotId: true,
-      idea: { select: { ownerId: true, status: true } },
+      idea: { select: { ownerId: true, status: true, weekendDate: true } },
       roleSlot: { select: { ideaId: true, member: { select: { id: true } } } },
     },
   });
@@ -349,6 +249,29 @@ export async function acceptRequest(
   }
 }
 
+type LockedRequest = NonNullable<Awaited<ReturnType<typeof readRequestUnderLock>>>;
+
+/** Why this request cannot be accepted, from the state read under the lock; null when it can. */
+function acceptRefusal(
+  team: LockedTeam,
+  request: LockedRequest,
+  context: { actorId: string; now: Date },
+): Result<never> | null {
+  if (request.idea.ownerId !== context.actorId) return err("FORBIDDEN", "Only the idea owner can accept requests.");
+  // Closing the idea and starting the team decline pending requests, so report those
+  // states first: "already started" tells the owner more than "already decided".
+  if (request.idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
+  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
+  if (isWeekendOver(request.idea.weekendDate, context.now)) return err("WEEKEND_OVER", MISSED_MESSAGES.accept);
+  if (request.status !== "PENDING") {
+    // A competing accept may have filled the slot and auto-declined this request a moment ago.
+    const filledByOther = request.status === "DECLINED" && request.roleSlot.member !== null;
+    return err("CONFLICT", filledByOther ? MESSAGES.slotFilled : "This request has already been decided.");
+  }
+  if (request.roleSlot.ideaId !== request.ideaId) return err("RULE_VIOLATION", "That role does not belong to this idea.");
+  return null;
+}
+
 async function acceptUnderLock(
   tx: Tx,
   args: { actorId: string; requestId: string; teamId: string; now: Date },
@@ -360,17 +283,8 @@ async function acceptUnderLock(
 
   const request = await readRequestUnderLock(tx, requestId);
   if (!request) return err("NOT_FOUND", "That request does not exist.");
-  if (request.idea.ownerId !== actorId) return err("FORBIDDEN", "Only the idea owner can accept requests.");
-  // Closing the idea and starting the team decline pending requests, so report those
-  // states first: "already started" tells the owner more than "already decided".
-  if (request.idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
-  if (team.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
-  if (request.status !== "PENDING") {
-    // A competing accept may have filled the slot and auto-declined this request a moment ago.
-    const filledByOther = request.status === "DECLINED" && request.roleSlot.member !== null;
-    return err("CONFLICT", filledByOther ? MESSAGES.slotFilled : "This request has already been decided.");
-  }
-  if (request.roleSlot.ideaId !== request.ideaId) return err("RULE_VIOLATION", "That role does not belong to this idea.");
+  const refusal = acceptRefusal(team, request, { actorId, now });
+  if (refusal) return refusal;
 
   // Count real rows as well as the counter, so a drifted counter can never let a 5th member in.
   const memberRows = await tx.teamMember.count({ where: { teamId } });

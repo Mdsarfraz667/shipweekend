@@ -10,6 +10,9 @@ import type { TeamStatusValue } from "@/lib/team-phase";
 
 export type NextStepInput = {
   teamId: string;
+  ideaId: string;
+  /** False when the owner closed the idea: it can no longer be moved (F-18). */
+  ideaOpen: boolean;
   status: TeamStatusValue;
   hasGoal: boolean;
   /** True when the team's demo row exists (the first submit also marks the team SHIPPED). */
@@ -33,8 +36,12 @@ export const NEXT_STEP = {
   demoIn: "Demo is in. You can edit it until Monday 00:00 UTC",
   confirm: "Confirm who took part",
   done: "Nothing left to do",
+  moveOrClose: "Move it to the next weekend or close it",
   neverStarted: "The weekend is over and the team never started",
 } as const;
+
+/** Heading id of the owner controls on /ideas/[id] (owner-controls.tsx). */
+const OWNER_CONTROLS_ANCHOR = "owner-controls-title";
 
 /** Heading ids on /teams/[id] (plan-section.tsx, demo-section.tsx, participation-section.tsx). */
 const ANCHOR = {
@@ -47,11 +54,18 @@ function teamLink(teamId: string, anchor: string): string {
   return `/teams/${encodeURIComponent(teamId)}#${anchor}`;
 }
 
+/** The weekend passed before the team started: the owner of an open idea can still move it (F-18). */
+function missedStep(team: NextStepInput): NextStep {
+  return team.isOwner && team.ideaOpen
+    ? { sentence: NEXT_STEP.moveOrClose, href: `/ideas/${encodeURIComponent(team.ideaId)}#${OWNER_CONTROLS_ANCHOR}` }
+    : { sentence: NEXT_STEP.neverStarted, href: null };
+}
+
 export function nextStep(team: NextStepInput, deps: { now: () => Date }): NextStep {
   const weekendOver = isWeekendOver(team.weekendDate, deps.now());
 
   if (team.status === "FORMING") {
-    if (weekendOver) return { sentence: NEXT_STEP.neverStarted, href: null };
+    if (weekendOver) return missedStep(team);
     if (!team.hasGoal) {
       return team.isOwner
         ? { sentence: NEXT_STEP.setGoal, href: teamLink(team.teamId, ANCHOR.goal) }

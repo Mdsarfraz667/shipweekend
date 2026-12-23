@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { GateStatus } from "@/generated/prisma/client";
 import { ButtonLink, Card } from "@/components/ui";
 import { getCurrentUser } from "@/server/auth/session";
+import { getDeps } from "@/server/deps";
 import {
   getJoinRequestsForOwner,
   getJoinSectionData,
@@ -31,7 +32,7 @@ const GATE_NOTES: Partial<Record<GateStatus, string>> = {
  * Display only: every rule is enforced again by the service on submit.
  */
 export async function JoinSection({ ideaId }: JoinSectionProps) {
-  const [data, viewer] = await Promise.all([getJoinSectionData(ideaId), getCurrentUser()]);
+  const [data, viewer] = await Promise.all([getJoinSectionData(ideaId, getDeps().now()), getCurrentUser()]);
   if (!data) return null;
 
   if (viewer?.id === data.ownerId) {

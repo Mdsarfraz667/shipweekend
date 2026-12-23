@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { IdeaStatusBadge } from "@/components/ideas/idea-status-badge";
+import { RescheduleForm } from "@/components/ideas/reschedule-form";
 import { toIsoDate } from "@/lib/dates";
 import { formatWeekendDate } from "@/lib/format-date";
 import type { Capped, DashboardIdea } from "@/server/queries/dashboard";
@@ -46,6 +47,9 @@ export function IdeasSection({ ideas }: { ideas: Capped<DashboardIdea> }) {
                   </Link>
                 </p>
               ) : null}
+              <div className="mt-3 empty:hidden">
+                <RescheduleForm ideaId={idea.id} title={idea.title} canReschedule={idea.canReschedule} />
+              </div>
             </li>
           ))}
         </ul>

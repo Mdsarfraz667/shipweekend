@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { SEED_USERS, seedTeams } from "../../prisma/seed/data";
+import { isWeekendOver } from "@/lib/dates";
 import { bestFit, matchRole, type FitLabel } from "@/lib/matching";
 
 /** The seed must show every fit label to seed-kai or seed-cara on the browsable ideas, in winter and summer. */
 function labelsFor(now: Date): Set<FitLabel> {
   const users = new Map(SEED_USERS.map((user) => [user.key, user]));
-  const browsable = seedTeams(now).filter((team) => team.ideaStatus === "OPEN" && team.teamStatus === "FORMING");
+  const browsable = seedTeams(now).filter((team) => team.ideaStatus === "OPEN" && team.teamStatus === "FORMING" && !isWeekendOver(team.weekendDate, now));
   const labels = new Set<FitLabel>();
   for (const viewerKey of ["kai", "cara"]) {
     const viewer = users.get(viewerKey)!;

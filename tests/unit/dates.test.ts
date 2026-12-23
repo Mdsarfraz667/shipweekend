@@ -10,6 +10,13 @@ describe("nextSaturday", () => {
     ["2026-01-10T00:00:00Z", "2026-01-17"], // Saturday → next week
     ["2026-01-11T12:00:00Z", "2026-01-17"], // Sunday
     ["2026-12-28T00:00:00Z", "2027-01-02"], // across a year
+    // F-18 "Move to the next weekend" uses this function: week edges and year end.
+    ["2026-01-10T23:59:59.999Z", "2026-01-17"], // last millisecond of a Saturday
+    ["2026-01-11T23:59:59.999Z", "2026-01-17"], // last millisecond of a Sunday
+    ["2026-01-12T00:00:00.000Z", "2026-01-17"], // Monday 00:00, the moment a weekend ends
+    ["2026-12-26T12:00:00Z", "2027-01-02"], // the last Saturday of a year
+    ["2026-12-31T23:59:59.999Z", "2027-01-02"], // the last millisecond of a year
+    ["2027-01-01T00:00:00Z", "2027-01-02"], // the first moment of a year
   ])("%s → %s", (from, expected) => {
     const result = nextSaturday(d(from));
     expect(toIsoDate(result)).toBe(expected);

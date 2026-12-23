@@ -57,6 +57,8 @@ export function browseWhere(filters: IdeaFilters, now: Date): Prisma.IdeaWhereIn
 
   // Browse lists ideas that can still take a teammate: idea OPEN, team still FORMING
   // (join requests to a started team are refused) and at least one unfilled role slot.
+  // Missed ideas (F-18: weekend over, team never started) are out too: a weekend that is
+  // over has a Saturday before today, so the lower bound already excludes them.
   // The role filter narrows "some unfilled slot" to one whose name matches.
   const openSlot: Prisma.RoleSlotWhereInput = filters.role
     ? { member: { is: null }, name: { contains: escapeLike(filters.role), mode: "insensitive" } }
