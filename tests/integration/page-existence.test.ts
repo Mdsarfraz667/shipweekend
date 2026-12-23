@@ -50,4 +50,14 @@ describe("existence checks that run before a page streams", () => {
     expect(await isIdeaOwner(idea.id, stranger.id)).toBe(false);
     expect(await isIdeaOwner("missing", owner.id)).toBe(false);
   });
+
+  it.each([["a NUL byte", "\0"], ["300 characters", "a".repeat(300)], ["other characters", "a.b c"]])(
+    "a malformed id (%s) is unknown everywhere, not a database error",
+    async (_label, id) => {
+      const checks = [teamExists(id), ideaExists(id), isPublicDemo(id), isIdeaOwner(id, "anyone")];
+      expect(await Promise.all(checks)).toEqual([false, false, false, false]);
+      const pages = [getTeamPage(id, null, testDeps()), getIdeaDetail(id), getDemoById(id)];
+      expect(await Promise.all(pages)).toEqual([null, null, null]);
+    },
+  );
 });

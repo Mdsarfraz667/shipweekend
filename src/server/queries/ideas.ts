@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { IDEAS_PAGE_SIZE } from "@/config/ideas";
 import { parseIsoDate, startOfUtcDay } from "@/lib/dates";
 import { searchWords, type IdeaFilters } from "@/lib/ideas-filters";
+import { isPlausibleId } from "@/lib/record-id";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 
@@ -119,6 +120,7 @@ export type IdeaDetail = NonNullable<Awaited<ReturnType<typeof getIdeaDetail>>>;
 
 /** Everything the public detail page shows; null for an unknown id. */
 export async function getIdeaDetail(ideaId: string) {
+  if (!isPlausibleId(ideaId)) return null;
   return db.idea.findUnique({
     where: { id: ideaId },
     select: {
@@ -147,11 +149,13 @@ export async function getIdeaDetail(ideaId: string) {
 
 /** A cheap check that runs before the idea page streams. Ideas are public, so it needs no viewer. */
 export async function ideaExists(ideaId: string): Promise<boolean> {
+  if (!isPlausibleId(ideaId)) return false;
   return (await db.idea.findUnique({ where: { id: ideaId }, select: { id: true } })) !== null;
 }
 
 /** False for an unknown idea and for someone else's alike, so the caller cannot tell them apart. */
 export async function isIdeaOwner(ideaId: string, userId: string): Promise<boolean> {
+  if (!isPlausibleId(ideaId)) return false;
   return (await db.idea.findFirst({ where: { id: ideaId, ownerId: userId }, select: { id: true } })) !== null;
 }
 

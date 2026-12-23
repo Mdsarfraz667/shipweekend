@@ -3,6 +3,7 @@ import { TEAM_LIMITS } from "@/config/teams";
 import type { TeamStatus } from "@/generated/prisma/client";
 import { demoDeadlineSentence, weekendCountdown, type WeekendCountdown } from "@/lib/countdown";
 import { isWeekendOver } from "@/lib/dates";
+import { isPlausibleId } from "@/lib/record-id";
 import { teamDisplayStatus, type TeamDisplayStatus } from "@/lib/team-phase";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
@@ -69,6 +70,7 @@ const publicUser = { id: true, username: true, name: true, image: true } as cons
 
 /** A cheap check that runs before the team page streams. Teams are public, so it needs no viewer. */
 export async function teamExists(teamId: string): Promise<boolean> {
+  if (!isPlausibleId(teamId)) return false;
   return (await db.team.findUnique({ where: { id: teamId }, select: { id: true } })) !== null;
 }
 
@@ -82,6 +84,7 @@ export async function getTeamPage(
   viewerId: string | null,
   deps: Pick<Deps, "now">,
 ): Promise<TeamPage | null> {
+  if (!isPlausibleId(teamId)) return null;
   const team = await db.team.findUnique({
     where: { id: teamId },
     select: {
