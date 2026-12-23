@@ -284,7 +284,10 @@ test.describe("signed in", () => {
       await audit(page, isMobile, titleOf(LONG_TITLE));
 
       // No role chosen: the error is tied to the radios and the first radio gets focus.
-      await form.getByRole("button", { name: "Send request" }).click();
+      // Submitted by keyboard: after audit() has resized the phone-emulated viewport, pointer
+      // clicks on the Linux CI runner land on the fields above the button (it is not covered).
+      // The pointer click at phone width is covered by sendJoinRequest in join-helpers.ts.
+      await form.getByRole("button", { name: "Send request" }).press("Enter");
       const firstRole = form.getByRole("radio").first();
       await expect(form.getByRole("radiogroup", { name: /Role/ })).toHaveAttribute("aria-invalid", "true", SLOW);
       await expect(firstRole).toBeFocused();
