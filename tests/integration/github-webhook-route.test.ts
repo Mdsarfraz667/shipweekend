@@ -3,42 +3,18 @@ import { Client } from "pg";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET, POST } from "@/app/api/webhooks/github/route";
+import { GET } from "@/app/api/webhooks/github/[teamId]/route";
 import { RepoActivitySection } from "@/components/teams/repo-activity";
 import { WEBHOOK_LIMITS } from "@/config/webhooks";
 import { signGithubPayload } from "@/lib/github-webhook";
+import { deriveTeamWebhookSecret } from "@/lib/webhook-secret";
 import { db } from "@/server/db";
 import { getRepoEvents } from "@/server/queries/repo-events";
 import { resetDb } from "../setup/reset-db";
 import { createDemo, createIdeaWithTeam, createUser, startTeam } from "../factories";
+import { APP_SECRET, delivery, pushBody, send } from "../webhook-delivery";
 
-// Test-only secret, set through the environment inside each test (never a real value).
-const SECRET = "integration-secret-not-real-0000";
-const URL_PATH = "http://localhost/api/webhooks/github";
 const REPO = "https://github.com/Ana/Clock";
-
-type DeliveryOptions = { event?: string; deliveryId?: string | null; signature?: string | null; secret?: string };
-
-function delivery(body: string, options: DeliveryOptions = {}): Request {
-  const headers = new Headers({ "content-type": "application/json", "x-github-event": options.event ?? "push" });
-  const deliveryId = options.deliveryId === undefined ? randomUUID() : options.deliveryId;
-  if (deliveryId !== null) headers.set("x-github-delivery", deliveryId);
-  const signature = options.signature === undefined ? signGithubPayload(body, options.secret ?? SECRET) : options.signature;
-  if (signature !== null) headers.set("x-hub-signature-256", signature);
-  return new Request(URL_PATH, { method: "POST", headers, body });
-}
-
-function pushBody(repoUrl = REPO, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({
-    ref: "refs/heads/main",
-    compare: `${repoUrl}/compare/abc...def`,
-    commits: [{ message: "Add clock screen" }, { message: "Fix" }],
-    head_commit: { message: "Fix" },
-    repository: { html_url: repoUrl },
-    sender: { login: "ana-dev" },
-    ...extra,
-  });
-}
 
 function prBody(action: string, merged: boolean, title = "Clock screen"): string {
   return JSON.stringify({
@@ -70,10 +46,10 @@ async function otherTableCounts() {
   return { notifications, updates, tasks, demos, teams };
 }
 
-describe("POST /api/webhooks/github", () => {
+describe("POST /api/webhooks/github/[teamId]", () => {
   beforeEach(async () => {
     await resetDb();
-    vi.stubEnv("GITHUB_WEBHOOK_SECRET", SECRET);
+    vi.stubEnv("GITHUB_WEBHOOK_SECRET", APP_SECRET);
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -82,18 +58,18 @@ describe("POST /api/webhooks/github", () => {
 
   it("stores a valid push once, for the team whose repository it is", async () => {
     // Stored link differs in case, `.git` and trailing slash: it still matches.
-    const mine = await teamWithRepo({ repoUrl: "https://github.com/ana/clock.git/", status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: "https://github.com/ana/clock.git/", status: "STARTED" });
     const other = await teamWithRepo({ repoUrl: "https://github.com/ana/other", status: "STARTED" });
     const before = await otherTableCounts();
 
-    const response = await POST(delivery(pushBody()));
+    const response = await send(delivery(teamId, pushBody(REPO)));
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ status: "recorded" });
     const rows = await db.repoEvent.findMany();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      teamId: mine.teamId,
+      teamId,
       type: "PUSH",
       actorLogin: "ana-dev",
       branch: "main",
@@ -109,7 +85,7 @@ describe("POST /api/webhooks/github", () => {
   it("stores a merged pull request as PULL_REQUEST_MERGED", async () => {
     const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
 
-    const response = await POST(delivery(prBody("closed", true), { event: "pull_request" }));
+    const response = await send(delivery(teamId, prBody("closed", true), { event: "pull_request" }));
 
     expect(response.status).toBe(201);
     const rows = await db.repoEvent.findMany({ where: { teamId } });
@@ -118,19 +94,19 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("answers 204 for a pull request action it does not show", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
-    const response = await POST(delivery(prBody("edited", false), { event: "pull_request" }));
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const response = await send(delivery(teamId, prBody("edited", false), { event: "pull_request" }));
     expect(response.status).toBe(204);
     expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("refuses a bad signature with 401 and stores nothing", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const wrongSecret = await POST(delivery(pushBody(), { secret: "some-other-secret-not-real-00" }));
-    const missing = await POST(delivery(pushBody(), { signature: null }));
-    const sha1 = await POST(delivery(pushBody(), { signature: `sha1=${"a".repeat(40)}` }));
+    const wrongSecret = await send(delivery(teamId, pushBody(REPO), { secret: "some-other-secret-not-real-00" }));
+    const missing = await send(delivery(teamId, pushBody(REPO), { signature: null }));
+    const sha1 = await send(delivery(teamId, pushBody(REPO), { signature: `sha1=${"a".repeat(40)}` }));
 
     expect([wrongSecret.status, missing.status, sha1.status]).toEqual([401, 401, 401]);
     expect(await wrongSecret.json()).toEqual({ error: "Invalid signature." });
@@ -138,31 +114,31 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("refuses a signature computed over the same JSON with different whitespace", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const body = pushBody();
+    const body = pushBody(REPO);
     const reserialised = JSON.stringify(JSON.parse(body), null, 2);
 
-    const response = await POST(delivery(body, { signature: signGithubPayload(reserialised, SECRET) }));
+    const response = await send(delivery(teamId, body, { signature: signGithubPayload(reserialised, deriveTeamWebhookSecret(APP_SECRET, teamId)) }));
 
     expect(response.status).toBe(401);
     expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("answers 202 for a repository no team has, and stores nothing", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
-    const response = await POST(delivery(pushBody("https://github.com/someone/else")));
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const response = await send(delivery(teamId, pushBody("https://github.com/someone/else")));
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ status: "ignored" });
     expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("answers 200 to a replayed delivery and keeps one row", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const deliveryId = randomUUID();
 
-    const first = await POST(delivery(pushBody(), { deliveryId }));
-    const replay = await POST(delivery(pushBody(), { deliveryId }));
+    const first = await send(delivery(teamId, pushBody(REPO), { deliveryId }));
+    const replay = await send(delivery(teamId, pushBody(REPO), { deliveryId }));
 
     expect(first.status).toBe(201);
     expect(replay.status).toBe(200);
@@ -171,21 +147,21 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("keeps one row when five identical deliveries arrive at once", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const deliveryId = randomUUID();
-    const body = pushBody();
+    const body = pushBody(REPO);
 
-    const responses = await Promise.all(Array.from({ length: 5 }, () => POST(delivery(body, { deliveryId }))));
+    const responses = await Promise.all(Array.from({ length: 5 }, () => send(delivery(teamId, body, { deliveryId }))));
 
     expect(responses.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 201]);
     expect(await db.repoEvent.count()).toBe(1);
   });
 
   it("answers 413 for a body over 1 MB, declared or streamed", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const big = pushBody(REPO, { padding: "x".repeat(WEBHOOK_LIMITS.maxBodyBytes) });
 
-    const declared = await POST(delivery(big));
+    const declared = await send(delivery(teamId, big));
 
     // No Content-Length: a chunked body is cut off as soon as it passes the cap.
     const chunk = new Uint8Array(256 * 1024).fill(32);
@@ -197,8 +173,8 @@ describe("POST /api/webhooks/github", () => {
         else controller.enqueue(chunk);
       },
     });
-    const streamed = await POST(
-      new Request(URL_PATH, {
+    const streamed = await send(
+      new Request(`http://localhost/api/webhooks/github/${teamId}`, {
         method: "POST",
         headers: { "x-github-event": "push", "x-github-delivery": randomUUID(), "x-hub-signature-256": "sha256=00" },
         body: stream,
@@ -213,33 +189,33 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("answers 204 for an event it does not accept, even when signed", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
-    const response = await POST(delivery(pushBody(), { event: "issues" }));
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const response = await send(delivery(teamId, pushBody(REPO), { event: "issues" }));
     expect(response.status).toBe(204);
     expect(await response.text()).toBe("");
     expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("answers 400 for malformed JSON or a missing delivery id, even with a valid signature", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const malformed = await POST(delivery('{"ref": "refs/heads/main",'));
-    const wrongShape = await POST(delivery(JSON.stringify({ ref: "refs/heads/main", sender: { login: "<script>" } })));
-    const noDelivery = await POST(delivery(pushBody(), { deliveryId: null }));
+    const malformed = await send(delivery(teamId, '{"ref": "refs/heads/main",'));
+    const wrongShape = await send(delivery(teamId, JSON.stringify({ ref: "refs/heads/main", sender: { login: "<script>" } })));
+    const noDelivery = await send(delivery(teamId, pushBody(REPO), { deliveryId: null }));
 
     expect([malformed.status, wrongShape.status, noDelivery.status]).toEqual([400, 400, 400]);
     expect(await db.repoEvent.count()).toBe(0);
   });
 
   it("answers 503 and stores nothing when the secret is missing or too short", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
     vi.stubEnv("GITHUB_WEBHOOK_SECRET", "");
-    const missing = await POST(delivery(pushBody()));
+    const missing = await send(delivery(teamId, pushBody(REPO)));
     vi.stubEnv("GITHUB_WEBHOOK_SECRET", "too-short");
-    const short = await POST(delivery(pushBody(), { secret: "too-short" }));
+    const short = await send(delivery(teamId, pushBody(REPO), { secret: deriveTeamWebhookSecret("too-short", teamId) }));
 
     expect([missing.status, short.status]).toEqual([503, 503]);
     expect(await db.repoEvent.count()).toBe(0);
@@ -251,17 +227,21 @@ describe("POST /api/webhooks/github", () => {
     expect(response.headers.get("allow")).toBe("POST");
   });
 
-  it("records a shared repository for every STARTED or SHIPPED team, never for FORMING ones", async () => {
+  it("records a shared repository for every STARTED or SHIPPED team that has its own webhook, never for FORMING ones", async () => {
     const started = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const shipped = await teamWithRepo({ repoUrl: "https://www.github.com/ana/clock", status: "SHIPPED" });
     const forming = await teamWithRepo({ repoUrl: REPO, status: "FORMING" });
+    // The same id for all three: the unique key is (deliveryId, teamId), so no team can block another's row.
     const deliveryId = randomUUID();
+    const sendToAll = async () => {
+      const statuses: number[] = [];
+      for (const { teamId } of [started, shipped, forming]) statuses.push((await send(delivery(teamId, pushBody(REPO), { deliveryId }))).status);
+      return statuses;
+    };
 
-    const response = await POST(delivery(pushBody(), { deliveryId }));
-    const replay = await POST(delivery(pushBody(), { deliveryId }));
+    expect(await sendToAll()).toEqual([201, 201, 202]);
+    expect(await sendToAll()).toEqual([200, 200, 202]);
 
-    expect(response.status).toBe(201);
-    expect(replay.status).toBe(200);
     const rows = await db.repoEvent.findMany({ select: { teamId: true, deliveryId: true } });
     expect(rows.map((r) => r.teamId).sort()).toEqual([started.teamId, shipped.teamId].sort());
     expect(rows.every((r) => r.deliveryId === deliveryId)).toBe(true);
@@ -269,8 +249,8 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("answers 202 when only a FORMING team has the repository", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "FORMING" });
-    const response = await POST(delivery(pushBody()));
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "FORMING" });
+    const response = await send(delivery(teamId, pushBody(REPO)));
     expect(response.status).toBe(202);
     expect(await db.repoEvent.count()).toBe(0);
   });
@@ -279,7 +259,7 @@ describe("POST /api/webhooks/github", () => {
     const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const hostile = `<script>alert("x")</script><img src=x onerror=alert(1)>${"T".repeat(400)}`;
 
-    const response = await POST(delivery(prBody("opened", false, hostile), { event: "pull_request" }));
+    const response = await send(delivery(teamId, prBody("opened", false, hostile), { event: "pull_request" }));
 
     expect(response.status).toBe(201);
     const [row] = await db.repoEvent.findMany({ where: { teamId } });
@@ -294,17 +274,17 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("logs accepted and refused deliveries with the reason and one request id each", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     vi.stubEnv("NODE_ENV", "production");
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const accepted = delivery(pushBody(), { deliveryId: "delivery-1" });
+    const accepted = delivery(teamId, pushBody(REPO), { deliveryId: "delivery-1" });
     accepted.headers.set("x-request-id", "request-0001");
-    await POST(accepted);
-    await POST(delivery(pushBody(), { signature: null }));
-    await POST(delivery(pushBody(), { deliveryId: "not valid!" }));
-    await POST(delivery("x".repeat(WEBHOOK_LIMITS.maxBodyBytes + 1)));
+    await send(accepted);
+    await send(delivery(teamId, pushBody(REPO), { signature: null }));
+    await send(delivery(teamId, pushBody(REPO), { deliveryId: "not valid!" }));
+    await send(delivery(teamId, "x".repeat(WEBHOOK_LIMITS.maxBodyBytes + 1)));
 
     expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
       { scope: "webhook", message: "delivery accepted", fields: { requestId: "request-0001", deliveryId: "delivery-1", event: "push", outcome: "recorded" } },
@@ -322,7 +302,7 @@ describe("POST /api/webhooks/github", () => {
     try {
       await holder.query("BEGIN");
       await holder.query(`SELECT 1 FROM "Team" WHERE id = $1 FOR UPDATE`, [teamId]);
-      expect((await POST(delivery(pushBody()))).status).toBe(503);
+      expect((await send(delivery(teamId, pushBody(REPO)))).status).toBe(503);
     } finally {
       await holder.end();
     }
@@ -330,7 +310,7 @@ describe("POST /api/webhooks/github", () => {
   });
 
   it("never logs the secret or the payload", async () => {
-    await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
+    const { teamId } = await teamWithRepo({ repoUrl: REPO, status: "STARTED" });
     const logged: unknown[][] = [];
     for (const level of ["log", "info", "warn", "error"] as const) {
       vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -339,14 +319,15 @@ describe("POST /api/webhooks/github", () => {
     }
     const marker = "payload-marker-should-not-be-logged";
 
-    await POST(delivery(pushBody(REPO, { marker }), { secret: "wrong-secret-not-real-000000" }));
-    await POST(delivery(JSON.stringify({ marker, sender: { login: "<bad>" } })));
+    await send(delivery(teamId, pushBody(REPO, { marker }), { secret: "wrong-secret-not-real-000000" }));
+    await send(delivery(teamId, JSON.stringify({ marker, sender: { login: "<bad>" } })));
     vi.stubEnv("GITHUB_WEBHOOK_SECRET", "");
-    await POST(delivery(pushBody(REPO, { marker })));
+    await send(delivery(teamId, pushBody(REPO, { marker })));
 
     const text = JSON.stringify(logged);
     expect(logged.length).toBeGreaterThan(0);
-    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain(APP_SECRET);
+    expect(text).not.toContain(deriveTeamWebhookSecret(APP_SECRET, teamId));
     expect(text).not.toContain(marker);
   });
 

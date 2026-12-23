@@ -190,7 +190,7 @@ describe("inserts that only point to the team, and the connection's lock timeout
       (t) => confirmParticipation(t.ownerId, { teamId: t.teamId, subjectId: t.mateId, tookPart: true }, afterWeekend(t)),
       () => db.participationConfirmation.count(),
     ],
-    ["recordRepoEvent", (t) => recordRepoEvent({ deliveryId: "delivery-1", repoUrl: t.repoUrl, event }, testDeps()), () => db.repoEvent.count()],
+    ["recordRepoEvent", (t) => recordRepoEvent({ teamId: t.teamId, deliveryId: "delivery-1", repoUrl: t.repoUrl, event }, testDeps()), () => db.repoEvent.count()],
   ])(
     "%s returns CONFLICT while the team stays locked, then saves",
     async (_name, write, count) => {

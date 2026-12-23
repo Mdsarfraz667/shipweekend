@@ -127,6 +127,7 @@ describe("getTeamLiveVersion", () => {
     const [before, after] = await around(teamId, async () => {
       const result = await recordRepoEvent(
         {
+          teamId,
           deliveryId: randomUUID(),
           repoUrl: REPO,
           event: {

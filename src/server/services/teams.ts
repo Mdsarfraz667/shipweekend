@@ -130,7 +130,8 @@ export const GOAL_LOCKED = "The goal is locked once the team has started.";
 
 type Gate = { ok: true; access: TeamAccess } | { ok: false; result: Result<never> };
 
-async function requireRole(teamId: string, actorId: string, role: "member" | "owner"): Promise<Gate> {
+/** The actor's role comes from the TeamMember table, never from the client. */
+export async function requireRole(teamId: string, actorId: string, role: "member" | "owner"): Promise<Gate> {
   const access = await loadAccess(teamId, actorId);
   if (!access) return { ok: false, result: err("NOT_FOUND", TEAM_NOT_FOUND) };
   if (role === "owner" && !access.isOwner) return { ok: false, result: err("FORBIDDEN", OWNER_ONLY) };

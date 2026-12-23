@@ -47,7 +47,7 @@ const SENSITIVE_VALUES: readonly RegExp[] = [
   /(?:__Secure-|__Host-)?authjs\.[\w.-]+=[^\s;]+/g,
   // Webhook signatures, and secrets as name=value or JSON ("access_token": "…", also escaped).
   /\bsha(?:1|256)=[0-9a-f]+/gi,
-  /(?<![a-z])(?:access_token|refresh_token|id_token|client_secret|password|secret|token)\\?["']?\s{0,5}[:=]\s{0,5}(?:\\?"[^"\\]*\\?"|'[^']*'|[^\s&"'`,}]+)/gi,
+  /(?<![a-z])(?:access_token|refresh_token|id_token|client_secret|webhook_?secret|password|secret|token)\\?["']?\s{0,5}[:=]\s{0,5}(?:\\?"[^"\\]*\\?"|'[^']*'|[^\s&"'`,}]+)/gi,
   /\b(?:code|state)=[^\s&"'`]{10,}/gi,
   // Email addresses. The last label is letters only, so "next@16.5.3" in a stack stays.
   /[\w.%+-]{1,64}(?:@|%40)(?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24}\b/gi,
