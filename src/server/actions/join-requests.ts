@@ -73,7 +73,8 @@ export async function requestToJoinAction(
 
   const result = await run("requestToJoin", () => requestToJoin(user.id, { ideaId, ...values }, getDeps()));
   if (!result.ok) {
-    if (result.error.code === "CONFLICT") revalidateIdea(ideaId);
+    // The page is stale (role just filled, or the weekend ended since it was opened): refresh it.
+    if (result.error.code === "CONFLICT" || result.error.code === "WEEKEND_OVER") revalidateIdea(ideaId);
     return {
       status: "error",
       message: result.error.message,

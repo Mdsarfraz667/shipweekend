@@ -166,3 +166,18 @@ test("before the move, the team page offers no start and accepting a request is 
   await page.getByRole("button", { name: `Accept ${idea.requester.username} as Backend` }).click();
   await expect(page.getByText("This weekend has passed, so nobody can join now. Move the idea to the next weekend first.")).toBeVisible();
 });
+
+test("a request form opened before the weekend ended is refused and replaced by the notice", async ({ page, db }) => {
+  const idea = await seedMissedIdea(db);
+  const developer = await seedUser(db, { prefix: "ms", gate: PASSING });
+  const setWeekend = (day: string) => db.query(`UPDATE "Idea" SET "weekendDate" = $1 WHERE id = $2`, [day, idea.ideaId]);
+  await setWeekend(toIsoDate(nextSaturday(new Date())));
+  await signInAs(page, developer.username, "PASSED", { callbackUrl: `/ideas/${idea.ideaId}`, timeout: SLOW.timeout });
+  await joinForm(page).getByRole("radio", { name: "Backend" }).check();
+  await setWeekend(PAST_SATURDAY);
+
+  await joinForm(page).getByRole("button", { name: "Send request" }).click();
+
+  await expect(page.getByRole("region", { name: "Not taking requests" })).toContainText("This weekend has passed");
+  await expect(joinForm(page)).toHaveCount(0);
+});
