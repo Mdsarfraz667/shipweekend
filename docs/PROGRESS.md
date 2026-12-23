@@ -448,6 +448,17 @@ are unmerged, and continue from there without redoing merged work.
   (5) live-stream cap and polling fallback, (6) /health, structured logging, backups,
   (7) email notifications with unsubscribe, (8) docs/DEPLOY.md. Do not deploy or change
   repository settings.
+- 2026-12-24 01:35 — Launch item 2 merged (fix/20-close-idea-lock-timeout, D-028):
+  `closeIdea`, `updateIdea`, `submitDemo` and `updateTeamSettings` now take the Team row
+  through the shared `lockTeam` and its lock timeout; a stuck wait answers CONFLICT "try
+  again". Branch CI with `main` merged in: 931 Vitest tests, 237 Playwright passed /
+  4 skipped. Independent review: no critical or high findings, merge as is. Three
+  follow-ups from it, all older than the branch, to do before the launch tag: (a) the
+  connection pool in `src/server/db.ts` has no statement, lock, idle-in-transaction or
+  connection timeout, so the plain inserts (`addTask`, `postUpdate`, participation,
+  webhook repo events) can still wait behind a stuck Team lock and exhaust the pool;
+  (b) database errors that `translateOrThrow` turns into a user message are not logged;
+  (c) `closeIdea` and `updateIdea` take the lock before the owner check.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
@@ -574,7 +585,8 @@ more by hand in Chrome.
 
 **Known defects and limits:** the test sign-in (development only) can sign in as any
 existing username and rewrites that user's stored gate numbers; unknown ids answer 200
-with a not-found page; `startTeam` is allowed after the weekend; `closeIdea` takes its
-row lock without a lock timeout; the seeded demo has no screenshot.
+with a not-found page; the seeded demo has no screenshot.
+Fixed since v1-core: `startTeam` after the weekend is refused (F-18, v1.7); `closeIdea` and
+the other team writers use the shared lock timeout (D-028).
 
 **In BLOCKED.md:** B-001, real GitHub sign-in needs a manual sign-in by the owner.
