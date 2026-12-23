@@ -96,6 +96,10 @@ model User {
   gateCheckedAt     DateTime?
   gateError         String?
 
+  /// One switch for every email the app sends (join request received, accepted, declined).
+  /// In-app notifications ignore it (docs/DECISIONS.md D-033).
+  emailNotifications Boolean @default(true)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
