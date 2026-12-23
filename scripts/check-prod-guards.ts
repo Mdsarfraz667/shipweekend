@@ -3,7 +3,8 @@
  * (docs/DECISIONS.md D-032). `pnpm check:prod-guards`:
  *
  * 1. runs `pnpm build` with every related variable set to its most permissive value;
- * 2. serves it with the same variables, once per NODE_ENV value, and attacks it;
+ * 2. checks that the test-only code is not in the compiled files, serves the build with the
+ *    same variables, once per NODE_ENV value, and attacks it;
  * 3. checks that an e2e build is refused with a real-looking database or URL;
  * 4. control: the same probes find everything on the e2e build, if .next-e2e exists.
  *
@@ -15,6 +16,7 @@ import { Client } from "pg";
 import { DEFAULT_DIST_DIR, E2E_DIST_DIR } from "../src/config/e2e-build";
 import { ensureDatabase, migrateDatabase } from "../tests/setup/database";
 import { e2eDatabaseUrl, e2ePort, requireTestDatabaseUrl } from "../tests/setup/isolation";
+import { TEST_ONLY_CODE, testOnlyCodeIn } from "./prod-guards/output";
 import { probe, type Findings } from "./prod-guards/probes";
 import { run, withServer } from "./prod-guards/server";
 
@@ -44,6 +46,13 @@ function reportFindings(name: string, findings: Findings, expected: boolean): vo
   for (const [key, value] of Object.entries(findings)) report(`${name}: ${key} = ${value}`, value === expected);
 }
 
+function reportOutput(name: string, distDir: string, expected: boolean): void {
+  const present = testOnlyCodeIn(distDir);
+  for (const piece of Object.keys(TEST_ONLY_CODE)) {
+    report(`${name}: ${piece} in the compiled files = ${present.has(piece)}`, present.has(piece) === expected);
+  }
+}
+
 function checkRefusals(): void {
   const cases = [
     ["real database name", { DATABASE_URL: "postgresql://u:p@localhost:5432/shipweekend" }],
@@ -64,6 +73,7 @@ async function main(): Promise<void> {
   migrateDatabase(databaseUrl);
   const build = run("pnpm", ["build"], PERMISSIVE_ENV);
   if (build.code !== 0) throw new Error(`pnpm build failed:\n${build.output}`);
+  reportOutput("normal build", DEFAULT_DIST_DIR, false);
 
   const db = new Client({ connectionString: databaseUrl });
   await db.connect();
@@ -76,6 +86,7 @@ async function main(): Promise<void> {
     }
     checkRefusals();
     if (existsSync(`${E2E_DIST_DIR}/BUILD_ID`)) {
+      reportOutput("control, e2e build", E2E_DIST_DIR, true);
       const findings = await withServer(["exec", "next", "start", "-p", port], PERMISSIVE_ENV, baseUrl, () =>
         probe({ baseUrl, distDir: E2E_DIST_DIR, secret, db }),
       );

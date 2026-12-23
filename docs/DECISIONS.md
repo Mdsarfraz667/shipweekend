@@ -622,10 +622,32 @@ replaces the expression `process.env.APP_BUILD_KIND` with a literal in the compi
    GitHub is on.
 6. Every page of an e2e build shows "Test build with a test sign-in. Do not deploy."
 
+**What is left in a normal build.** Each piece of test-only code stands behind a direct
+comparison with `process.env.APP_BUILD_KIND`. That becomes a comparison of two literals, so
+the compiler drops the branch.
+
+| Piece | Server files | Browser files | Why it cannot be used |
+|---|---|---|---|
+| Sign-in form (`test-sign-in-fields.tsx`) | removed | removed | not there |
+| Credentials provider (`testLoginProvider`) | removed | never | not there; the callback URL answers with an Auth.js error |
+| Mock GitHub client | removed | never | not there |
+| Test build banner | removed | removed | not there |
+| `testSignIn` server action | present; its whole body is `return { message: "Test sign-in is disabled." }` | its id is not there | a call by id gets that message (probed) |
+| `TestSignInForm` wrapper | present, returns `null` | never | nothing to show |
+| `src/server/auth/test-login.ts` (input schema, `upsertTestUser`) | present | never | nothing calls it: both callers were removed |
+| `/dev/gate-preview` page | present | shared gate panel only | `isTestLoginEnabled()` is always false, so it answers HTTP 404 (probed) |
+| `isTestLoginEnabled`, `githubApiMode` | present | never | the build kind they compare is the literal `production` |
+
+`test-login.ts` stays because the profile page uses its username pattern and both sign-in
+files import it. Removing it would mean loading it on demand in the sign-in code, for no
+gain in safety. The action stays because Next.js registers every export of a
+`"use server"` file.
+
 **Proof.** `pnpm check:prod-guards` builds normally with every related variable set to its
-most permissive value, serves that build under three `NODE_ENV` values and attacks it: the
+most permissive value, searches the compiled files for one distinctive text of each removed
+piece, serves that build under three `NODE_ENV` values and attacks it: the
 form, the provider list, the credentials callback, the server action called directly,
-`/dev/gate-preview`, and the gate re-check (to detect mock GitHub). It then checks the
+`/dev/gate-preview` (must be HTTP 404), and the gate re-check (to detect mock GitHub). It then checks the
 refusals in guard 4. When `.next-e2e` exists it runs the same probes there, where all of
 them must succeed; otherwise a broken probe would look like a pass. CI runs it.
 
@@ -639,7 +661,10 @@ Rejected:
 - *Creating session cookies in the tests instead of signing in.* It would leave the
   sign-in path untested and need every spec to change.
 
-Known limits: the code of the form and of the action is still inside a normal build; it is
-unreachable or refuses, not removed. A server started with `next dev` is still not safe to
-expose (D-006). Someone who runs `next build` directly with `E2E_BUILD=true`, a test-named
+The e2e build has its own `tsconfig.e2e.json`. With one shared file, the route types of an
+old `.next-e2e` made the normal `pnpm build` fail after pages moved (found when D-027 was
+merged in).
+
+Known limits: a publicly exposed `next dev` is still unsafe: with the test sign-in on,
+anyone who can reach it can sign in as any user. Someone who runs `next build` directly with `E2E_BUILD=true`, a test-named
 database and a localhost `AUTH_URL` gets an e2e build; that is what the script does.

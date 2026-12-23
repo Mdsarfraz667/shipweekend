@@ -101,6 +101,7 @@ describe("next.config", () => {
     const config = nextConfig(PHASE_PRODUCTION_BUILD);
     expect(config.env).toEqual({ APP_BUILD_KIND: "production" });
     expect(config.distDir).toBe(".next");
+    expect(config.typescript?.tsconfigPath).toBe("tsconfig.json");
   });
 
   it("puts an e2e build in its own directory", () => {
@@ -110,6 +111,7 @@ describe("next.config", () => {
     const config = nextConfig(PHASE_PRODUCTION_BUILD);
     expect(config.env).toEqual({ APP_BUILD_KIND: "e2e" });
     expect(config.distDir).toBe(".next-e2e");
+    expect(config.typescript?.tsconfigPath).toBe("tsconfig.e2e.json");
   });
 
   it.each([PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER])("refuses %s of an e2e build on a real deployment", (phase) => {

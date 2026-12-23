@@ -35,7 +35,8 @@ const baseConfig: NextConfig = {
  * `env` values replace `process.env.APP_BUILD_KIND` in the compiled code, so the kind of
  * build is fixed when it is built. An e2e build (`pnpm build:e2e`, has the test sign-in)
  * gets its own directory and is refused unless the database and URL are local test ones.
- * See docs/DECISIONS.md (D-032).
+ * Its own tsconfig keeps its generated route types out of the normal type check, where an
+ * old e2e build would report pages that have moved since. See docs/DECISIONS.md (D-032).
  */
 export default function nextConfig(phase: string): NextConfig {
   const kind = buildKindFor(phase, process.env);
@@ -43,6 +44,7 @@ export default function nextConfig(phase: string): NextConfig {
   return {
     ...baseConfig,
     distDir: kind === "e2e" ? E2E_DIST_DIR : DEFAULT_DIST_DIR,
+    typescript: { tsconfigPath: kind === "e2e" ? "tsconfig.e2e.json" : "tsconfig.json" },
     env: { APP_BUILD_KIND: kind },
   };
 }

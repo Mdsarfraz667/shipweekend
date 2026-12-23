@@ -55,7 +55,8 @@ function testLoginProvider(): Provider {
   });
 }
 
-const providers: Provider[] = isTestLoginEnabled()
+// The literal comparison removes testLoginProvider() from a normal build (D-032).
+const providers: Provider[] = process.env.APP_BUILD_KIND !== "production" && isTestLoginEnabled()
   ? [githubProvider(), testLoginProvider()]
   : [githubProvider()];
 

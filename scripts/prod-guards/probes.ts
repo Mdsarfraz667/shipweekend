@@ -4,8 +4,6 @@ import { encode } from "next-auth/jwt";
 import type { Client } from "pg";
 
 const SESSION_COOKIE = "authjs.session-token";
-/** Digest Next.js streams when notFound() is called after the status was sent. */
-const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
 const TEST_PROVIDER = "test-login";
 
 /** What a visitor can reach. Every value must be false on a normal production build. */
@@ -98,16 +96,14 @@ export async function probe(target: Target): Promise<Findings> {
   const signIn = await (await fetch(`${target.baseUrl}/signin`)).text();
   if (!signIn.includes("Continue with GitHub")) throw new Error("/signin did not render");
   const providers = (await (await fetch(`${target.baseUrl}/api/auth/providers`)).json()) as Record<string, unknown>;
-  // Signed out, an existing preview page redirects to /signin; otherwise it is the not-found
-  // page. The text is checked too: under a loading.tsx Next.js has already sent status 200.
+  // Signed out, an existing preview page redirects to /signin; otherwise a real HTTP 404 (D-027).
   const preview = await fetch(`${target.baseUrl}/dev/gate-preview`, { redirect: "manual" });
-  const previewMissing = preview.status === 404 || (await preview.text()).includes(NOT_FOUND_DIGEST);
   return {
     signInFormShown: signIn.includes("Sign in for testing"),
     providerListed: TEST_PROVIDER in providers,
     callbackCreatesSession: await callbackCreatesSession(target),
     signInActionWorks: await signInActionWorks(target),
-    gatePreviewExists: !previewMissing,
+    gatePreviewExists: preview.status !== 404,
     mockGithubUsed: await mockGithubUsed(target),
     bannerShown: signIn.includes("e2e-build-banner"),
   };

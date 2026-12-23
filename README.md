@@ -150,6 +150,9 @@ registered, its `authorize` checks again, the form is not rendered, and `/dev/ga
 shows the not-found page. The kind of build is compiled in, not read while the app runs
 (`src/config/e2e-build.ts`, decisions D-006 and D-032). `pnpm check:prod-guards` proves it.
 
+**Never expose `next dev` to the internet.** With `ENABLE_TEST_LOGIN="true"`, anyone who can
+reach it can sign in as any user, without a password.
+
 To test the production build in a browser there is a separate one, `pnpm build:e2e`, which
 has the test sign-in. It is written to `.next-e2e`, shows a banner on every page, and
 refuses to build or start unless the database is a test database and `AUTH_URL` is local.

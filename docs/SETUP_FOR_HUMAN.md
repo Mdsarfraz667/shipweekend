@@ -96,6 +96,9 @@ sign-in (anyone could sign in as anyone) and the mock GitHub client (everyone wo
 the gate). A build made with `pnpm build` has both off whatever the environment says
 (D-032), but do not set them anyway.
 
+**Never expose `next dev` to the internet.** With `ENABLE_TEST_LOGIN="true"`, anyone who can
+reach it can sign in as any user, without a password.
+
 **Steps.** In the hosting provider's environment settings:
 - `NODE_ENV=production` (`next build` and `next start` set it by default; do not override
   it with `development`).
