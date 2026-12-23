@@ -39,12 +39,19 @@ been tested with mocked, signed deliveries: no real GitHub delivery has been rec
 The team page also **updates itself**. When a teammate adds or ticks a task, posts an
 update, joins, starts the team, submits the demo, or repo activity arrives, everyone who
 has the page open sees it within a few seconds, without reloading. A small line says
-"Live" (or "Reconnecting…") and, after new content arrives, "Updated just now". The page
+"Live", "Reconnecting…" or "Checking for updates every 10 seconds" and, after new content
+arrives, "Updated just now". The page
 opens a Server-Sent Events stream (`GET /api/teams/[id]/live`, a long-lived HTTP response
 that the server can keep writing to). The stream carries no team content, only a short
 code that changes when the team's data changes; the page then asks the server to render
 it again, with the same rules as a normal page load. Nothing can be written through the
-stream. See `docs/DECISIONS.md` D-025.
+stream. The server ends each stream after 50 seconds and the page opens the next one. If
+streams keep failing or being cut off, the page asks a plain JSON address
+(`GET /api/teams/[id]/live/version`) for the code every 10 seconds instead, and tries a
+stream again every 2 minutes. One signed-in user can hold 4 streams open, one address of
+signed-out visitors 20; above that the page polls too. The count is kept in memory, so it
+applies per server process, not across several servers. See `docs/DECISIONS.md` D-025 and
+D-029.
 
 **A weekend that has passed (F-18).** If the weekend ends (Monday 00:00 UTC) before the team
 starts, the idea is "missed". The server then refuses new requests, accepts and starts, and

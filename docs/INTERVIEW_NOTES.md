@@ -731,14 +731,15 @@ page and the team page, plus "Demo due in …" for a started team without a demo
 **What it is**
 - When a teammate adds or ticks a task, posts an update, joins, starts the team, submits
   the demo, or repo activity arrives, everyone with the team page open sees it within a
-  few seconds, without reloading. A small line says "Live" or "Reconnecting…", and
+  few seconds, without reloading. A small line says "Live", "Reconnecting…" or "Checking
+  for updates every 10 seconds", and
   "Updated just now" after new content arrives. It is not chat: nothing can be sent
   through it.
 
 **How it works**
 - **Server-Sent Events (SSE).** SSE is one long HTTP response in which the server writes
-  short text events. The browser reads it with `EventSource`, which also reconnects by
-  itself. `GET /api/teams/[id]/live` is a route handler on the Node.js runtime.
+  short text events. The browser reads it with `EventSource`. `GET /api/teams/[id]/live`
+  is a route handler on the Node.js runtime.
 - **Only a version goes through.** Every 3 seconds the stream runs one small query: counts
   and newest times of tasks, updates, members and repo events, a fingerprint of task
   ticks and assignees, the team's status, goal, repository link, `updatedAt` and the
@@ -749,13 +750,25 @@ page and the team page, plus "Demo due in …" for a started team without a demo
   stream needs no rules of its own. A signed-out visitor gets the refresh too, but the
   refreshed page still leaves the chat link out for them (Playwright checks this).
 - **Clean up.** A comment line every 25 seconds keeps idle connections open. The stream
-  ends itself after 5 minutes. When the browser leaves (the request's abort signal) or
+  ends itself after 50 seconds (D-029). When the browser leaves (the request's abort signal) or
   the stream is cancelled, all timers and listeners are released. A failed query ends the
   stream and is logged with the error name only; the browser reconnects.
 - **Client.** The first version is ignored (that is the page already shown). The stream
   is closed while the tab is hidden and opened again when the tab is visible. Once the
   weekend is over the page does not open a stream at all. Without JavaScript nothing
   changes. `router.refresh()` keeps client state, so focus and half-typed form text stay.
+- **Reconnect, then poll (D-029).** Many hosts cut a response after about 60 seconds, so
+  the server ends each stream at 50 and the page opens the next one after 1 second. After
+  3 failed streams in a row (no answer, an error answer, or cut off in under 20 seconds)
+  the page asks `GET /api/teams/[id]/live/version` for the same code every 10 seconds, and
+  tries a stream again every 2 minutes. A stream that opens but delivers nothing for 10
+  seconds (a proxy is holding it back) goes to polling at once.
+- **A cap on open streams (D-029).** 4 per signed-in user, 20 per network address for
+  signed-out visitors. Above it the server answers 429 and the page polls. The slot is
+  taken before the database query and freed in the stream's single `release()`, which every
+  way of ending goes through.
+- **Random spread (D-029).** Delays vary by up to 20 %, so pages cut off together by a deploy
+  do not all come back at the same moments.
 
 **Alternatives rejected**
 - *A websocket.* Data goes one way only; a websocket needs its own server and its own
@@ -765,15 +778,20 @@ page and the team page, plus "Demo due in …" for a started team without a demo
 - *PostgreSQL `LISTEN/NOTIFY` now.* It needs a trigger or a `NOTIFY` in every write path
   and one extra long-lived connection per server process. For a weekend app with a few
   viewers per team, one indexed query every 3 seconds is simpler and easy to test.
-- *Plain polling from the browser (`fetch` every few seconds).* Works, but every poll is a
-  new request with headers and a session lookup; one open stream is cheaper and the
-  server decides when there is news.
+- *Only plain polling from the browser (`fetch` every few seconds).* Works, but every poll
+  is a new request; one open stream brings news in 3 seconds instead of 10. It is the
+  fallback, not the normal way.
 
 **What could go wrong**
 - Many open pages: each one is a connection, a timer and a query every 3 seconds (100
   open pages ≈ 33 queries per second).
-- Hosts that cut long responses (some serverless platforms) end streams early; the
-  browser reconnects, so it still works, with more connections.
+- The stream cap is a counter in the memory of one server process. With several processes
+  or serverless instances each one counts for itself, so the real cap is higher.
+- The signed-out key is the last address in `X-Forwarded-For`. Without a proxy that sets
+  this header, a client can write its own value and get around the signed-out cap, or use
+  up another address's slots (those visitors then poll).
+- The reconnect and polling logic is tested with fake timers and in Playwright on the
+  local dev server, not on a real host that cuts connections.
 - A proxy that buffers responses would delay events; the headers ask it not to
   (`no-transform`, `X-Accel-Buffering: no`), but that is not checked against a real proxy.
 - A profile change (a member's name or picture) does not change the version, so it shows
@@ -784,7 +802,7 @@ page and the team page, plus "Demo due in …" for a started team without a demo
   to all its streams, instead of one per page.
 - Then `LISTEN/NOTIFY` from the write paths (or a broker such as Redis pub/sub when there
   are several server processes), so nothing polls at all.
-- A cap on open streams per client, and metrics for open streams and query time.
+- A shared store for the stream counter, and metrics for open streams and query time.
 
 **Likely interview questions**
 1. *Why not send the data itself?* Then the stream must know who may see what. Sending
@@ -793,8 +811,8 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    all timers and removes the abort listener. Integration tests abort the request and
    cancel the body, then check that the version loader is not called again.
 3. *What if the database is down?* The check throws, the error name is logged, the stream
-   ends, and `EventSource` reconnects after the `retry:` delay. If the reconnect gets an
-   error answer, the client tries again after 30 seconds.
+   ends, and the page reconnects after 1, then 2 seconds, then polls. While polls fail
+   too, the line says "Reconnecting…", never "Live".
 4. *Why is the version hashed?* It is short and opaque. It says only "something changed",
    never what. The chat link is not even part of the hash input.
 5. *How is it tested?* Unit: the version for each kind of change, the SSE lines, the client
@@ -803,7 +821,10 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    version after a write, silence when nothing changed, time limit, abort and cancel,
    failing query, 404, no team text). Playwright on desktop and phone: two signed-in
    members in two browsers, a signed-out visitor, typed text and focus surviving, axe,
-   320 px.
+   320 px, a blocked stream (the page polls and still updates) and the 429 over the cap.
+6. *Why refuse the new stream and not close the oldest?* The closed page would reconnect
+   and push out another one, so the pages would take turns forever. A refusal is stable:
+   the extra page polls.
 
 ## 18. A weekend that has passed (F-18)
 

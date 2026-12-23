@@ -424,7 +424,8 @@ are unmerged, and continue from there without redoing merged work.
   about eight worker browsers against one `next dev` server on a loaded laptop.
   Not verified: a production `next start`, a real proxy or serverless host (some cut
   long responses; the browser reconnects), real load (one small query per open page
-  every 3 s), a real screen reader. No limit on open streams per client.
+  every 3 s), a real screen reader. No limit on open streams per client. (Stream cap and
+  polling fallback added later: D-029, launch item 5.)
 - 2026-12-23 08:00 — The six ordered features are done. Next, chosen by me: F-18
   "A weekend that has passed" (spec in docs/FEATURES.md).
 - 2026-12-23 15:10 — Owner asked for the code on GitHub. Repository created
@@ -475,6 +476,25 @@ are unmerged, and continue from there without redoing merged work.
   an invalid session cookie. Branch CI with `main` merged in: 956 Vitest tests,
   265 Playwright passed / 4 skipped. Not tested: a valid session of a deleted user on the
   edit route; skeletons on client-side navigation in the production build.
+- 2026-12-24 03:05 — `main` after item 1: CI green, 265 Playwright passed / 4 skipped.
+- 2026-12-24 03:10 — Launch item 5 merged (feat/21-live-limit-polling, D-029). Open live
+  streams are capped per viewer: 4 per signed-in user, 20 per network address for
+  signed-out viewers (IPv6 counted per /64); over the cap the server answers 429 with
+  Retry-After and the page polls instead of showing an error. Streams now end after 50 s
+  (below common 60 s host limits) and reconnect; after three failed or short streams, or
+  one that delivers nothing for 10 s, the page polls `GET /api/teams/[id]/live/version`
+  every 10 s and retries a stream every 2 min; nothing runs while the tab is hidden.
+  Review (no critical or high) asked for fixes, all done: polling no longer needs
+  `AbortSignal.any` (missing in the oldest browsers this Next version supports), ±20%
+  jitter on reconnect, poll and retry delays, the slot is taken before the version query
+  so a refused request costs no database work, and two tests that could flake on a slow
+  runner were made safe. Branch CI with `main` merged in: 1020 Vitest tests,
+  269 Playwright passed / 4 skipped. Limits, stated plainly: the cap is an in-memory
+  counter per server process, so several instances or a serverless host each count
+  separately; without a trusted proxy setting `X-Forwarded-For` the signed-out cap can be
+  evaded; nothing was tested on a real host that cuts connections or in a real older
+  browser; the polling endpoint and stream opens have no rate limit yet (follow-up after
+  item 3).
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
@@ -529,7 +549,8 @@ Found and not fixed:
   Screenshot URLs must be absolute https and the seed must not depend on an outside
   host; validation was not loosened for this.
 - `startTeam` is still allowed after the team's weekend has passed.
-- Unknown idea, team and demo ids answer HTTP 200 with a not-found page, not 404.
+- Unknown idea, team and demo ids answer HTTP 200 with a not-found page, not 404. (Fixed
+  later: D-027, launch item 1.)
 - Left on purpose: the Next.js dev-tools badge in the screenshots (dev mode only); the
   three-row header on a phone when signed in; light theme only.
 
