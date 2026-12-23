@@ -15,7 +15,8 @@ case "$out_dir/" in
   "$repo_dir"/*) fail "refusing to write a dump inside the repository: $out_dir" ;;
 esac
 load_pg_url BACKUP_DATABASE_URL
-require_tools pg_dump pg_restore
+require_tools pg_dump pg_restore psql
+require_same_major pg_dump
 
 umask 077
 file="$out_dir/shipweekend-$(date -u +%Y%m%dT%H%M%SZ).dump"
@@ -24,7 +25,8 @@ if [ -e "$file" ] || [ -e "$partial" ]; then fail "file already exists: $file"; 
 trap 'rm -f "$partial"' EXIT
 
 pg_dump --format=custom --no-owner --no-privileges --no-password --file="$partial" --dbname="$PG_URL"
-# Reads the table of contents back: catches a truncated file, not wrong contents.
+# Reads and decompresses every block (--list reads only the table of contents at the start).
+pg_restore --file=/dev/null "$partial" || fail "the dump cannot be read back"
 tables="$(pg_restore --list "$partial" | grep -c ' TABLE DATA ')" || fail "the dump contains no table data"
 mv "$partial" "$file"
 echo "backup written: $file ($(wc -c <"$file" | tr -d ' ') bytes, $tables tables)"

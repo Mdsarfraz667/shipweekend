@@ -38,8 +38,16 @@ password, and treat it as a personal data breach.
 ## Take a backup
 
 ```bash
-BACKUP_DATABASE_URL='postgresql://…' bash scripts/backup.sh /secure/backup/dir
+read -rs BACKUP_DATABASE_URL      # paste the URL, press Enter: not shown, not in the shell history
+export BACKUP_DATABASE_URL
+bash scripts/backup.sh /secure/backup/dir
+unset BACKUP_DATABASE_URL
 ```
+
+In a scheduled job, let the secret store set the variable. Never type the URL on the command
+line: it stays in the shell history. A password with `@`, `/`, `?`, `#` or `%` must be
+URL-encoded (`@` is `%40`); the scripts refuse a URL they cannot split safely, and one with
+the password in its query string.
 
 The script runs this, without putting the password on the command line:
 
@@ -50,8 +58,11 @@ pg_dump --format=custom --no-owner --no-privileges --file=FILE.dump --dbname=URL
 - `--format=custom` is compressed and is what `pg_restore` reads. `--no-owner` and
   `--no-privileges` let you restore under a different database user.
 - `pg_dump` reads one consistent snapshot; the app can keep running.
-- The client tools must be version 16 or newer. Use the host's **direct** connection URL,
-  not a pooled (PgBouncer) one, and remove Prisma-only parameters such as `?schema=public`.
+- The client tools must have the **same major version as the server** (16); the scripts check
+  this. `pg_restore` 17 or newer sends a setting PostgreSQL 16 rejects, so the whole restore
+  fails, and a newer `pg_dump` writes files that `pg_restore` 16 cannot read.
+- After writing, the script reads the whole dump back, so a cut-off file is noticed.
+- Use the host's **direct** connection URL, not a pooled (PgBouncer) one, and remove Prisma-only parameters such as `?schema=public`.
 - The file is readable by you only (mode 600). The script refuses to write inside the
   repository. Encrypt the file before copying it anywhere, for example with
   `age -r <public key> -o FILE.dump.age FILE.dump`, then delete the plain one.
@@ -62,15 +73,24 @@ Always into a **new, empty** database, then switch the app over:
 
 ```bash
 createdb shipweekend_restored                       # or create it in the host's console
-RESTORE_DATABASE_URL='postgresql://…/shipweekend_restored' bash scripts/restore.sh FILE.dump
-DATABASE_URL='postgresql://…/shipweekend_restored' pnpm exec prisma migrate status
+read -rs RESTORE_DATABASE_URL                       # paste the new database's URL
+export RESTORE_DATABASE_URL
+bash scripts/restore.sh FILE.dump
+DATABASE_URL="$RESTORE_DATABASE_URL" pnpm exec prisma migrate status
+unset RESTORE_DATABASE_URL
 ```
 
 The script runs `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction`,
-so a failed restore leaves the target as it was. It refuses a database that already has
-tables. `--overwrite-existing-data` replaces the objects that are also in the dump; it is
-for scratch databases, not for a production database you might still need. If the target has
-newer tables that point at the old ones, it fails and changes nothing.
+so a failed restore leaves the target as it was. It reads the whole dump first and refuses a
+damaged one. It refuses a database that already has tables (tables that belong to an
+extension do not count).
+
+`--overwrite-existing-data` replaces the objects that are also in the dump. It is for scratch
+databases, not for a production database you might still need. **It does not empty the
+target**: tables that are not in the dump stay, while `_prisma_migrations` goes back to the
+dump's version. If the target was newer, a later `migrate deploy` then tries to create tables
+that already exist and fails. If newer tables point at replaced ones, the restore itself
+fails and changes nothing. Use a new database whenever you can.
 
 Then: check row counts and sign in once, point `DATABASE_URL` at the new database, restart
 the app, check `/health`. Keep the old database until you are sure.

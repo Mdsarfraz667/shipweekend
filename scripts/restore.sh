@@ -2,7 +2,7 @@
 # Restores a dump made by scripts/backup.sh. See docs/BACKUP.md.
 #   RESTORE_DATABASE_URL=postgresql://... bash scripts/restore.sh file.dump
 # The target must be empty. With --overwrite-existing-data, objects that are also in the
-# dump are replaced. Everything runs in one transaction: a failure changes nothing.
+# dump are replaced and other objects stay. Everything runs in one transaction: a failure changes nothing.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/pg-url.sh"
@@ -16,29 +16,32 @@ overwrite="${2:-}"
 [ "$(head -c 5 "$file" | tr -d '\0')" = "PGDMP" ] || fail "not a custom-format pg_dump file: $file"
 load_pg_url RESTORE_DATABASE_URL
 require_tools pg_restore psql
-pg_restore --list "$file" >/dev/null || fail "the dump cannot be read (truncated or from a newer pg_dump): $file"
+require_same_major pg_restore
+# Reads and decompresses the whole file, so a damaged one is refused before the target is touched.
+pg_restore --file=/dev/null "$file" || fail "the dump is damaged or from a newer pg_dump: $file"
 
-query() {
-  psql --no-psqlrc --no-password --tuples-only --no-align --set=ON_ERROR_STOP=1 --dbname="$PG_URL" --command="$1"
-}
-
-# Every table, view, sequence and enum outside PostgreSQL's own schemas.
-existing="$(query "
-  SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE c.relkind IN ('r','p','v','m','S','f')
-            AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%')
-       + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-          WHERE t.typtype = 'e' AND n.nspname NOT IN ('pg_catalog','information_schema'))")"
-database="$(query "SELECT current_database()")"
+# Every table, view, sequence and enum outside PostgreSQL's own schemas that is not part of
+# an extension (hosts often preinstall some, such as pg_stat_statements).
+existing="$(pg_query "
+  WITH own AS (
+    SELECT 'pg_class'::regclass AS catalog, oid, relnamespace AS namespace FROM pg_class
+     WHERE relkind IN ('r','p','v','m','S','f')
+    UNION ALL
+    SELECT 'pg_type'::regclass, oid, typnamespace FROM pg_type WHERE typtype = 'e'
+  )
+  SELECT count(*) FROM own JOIN pg_namespace n ON n.oid = own.namespace
+   WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = own.catalog AND d.objid = own.oid AND d.deptype = 'e')")"
+database="$(pg_query "SELECT current_database()")"
 
 clean=()
 if [ "$existing" != "0" ]; then
-  [ -n "$overwrite" ] || fail "database \"$database\" is not empty ($existing objects). Restore into a new database, or pass --overwrite-existing-data to replace its contents."
+  [ -n "$overwrite" ] || fail "database \"$database\" is not empty ($existing objects). Restore into a new database, or pass --overwrite-existing-data to replace the tables that are in the dump, including _prisma_migrations. Other tables stay."
   clean=(--clean --if-exists)
 fi
 
 # ${clean[@]+...}: an empty array is "unbound" under set -u in macOS's bash 3.2.
 pg_restore --no-owner --no-privileges --no-password --exit-on-error --single-transaction \
   ${clean[@]+"${clean[@]}"} --dbname="$PG_URL" "$file"
-query "ANALYZE" >/dev/null
+pg_query "ANALYZE" >/dev/null
 echo "restore finished into database \"$database\""
