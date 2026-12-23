@@ -447,3 +447,39 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-027 Unknown ids answer a real 404: the lookup runs before streaming starts
+Unknown team, demo, idea and profile ids showed the not-found page with HTTP 200. A
+`loading.tsx` is a `<Suspense>` boundary around everything below it. As soon as Next sends
+its fallback, the status is fixed at 200, and `notFound()` in the page comes too late
+(`node_modules/next/dist/docs/app/api-reference/file-conventions/loading.md`, "Status
+codes"). Each of these pages was below two boundaries or more: the root `loading.tsx`,
+those of `/ideas` and `/demos`, and usually its own.
+
+- **No boundary above the check.** The root, `/ideas` and `/demos` loading files moved, with
+  their page, into route groups: `(home)`, `ideas/(browse)`, `demos/(gallery)`. URLs did
+  not change. `/signin` and `/ideas/new` re-export the skeleton they had before.
+- **The check is a layout.** A `loading.tsx` does not wrap the `layout.tsx` next to it. So
+  `[id]/(found)/layout.tsx` looks the id up, calls `notFound()`, and only then does
+  `[id]/(found)/loading.tsx` stream. The group is needed because `notFound()` in a layout
+  renders the `not-found.tsx` of the segment above it, which is `[id]/not-found.tsx`.
+- **Small queries.** `teamExists`, `ideaExists` and `isPublicDemo` select only the id.
+  `isPublicDemo` uses the same filter as the gallery, so a demo that has not shipped
+  answers exactly like an unknown one. Profiles reuse `getPublicProfile` (one query per
+  request). The pages keep their own `notFound()` for a row deleted between the two reads.
+- **Editing an idea** has its own layout, which checks sign-in and ownership together. An
+  unknown idea and someone else's idea both answer 404, so the status tells nobody which
+  one it was. A signed-out visitor goes to sign-in for both.
+
+Rejected: removing the loading files (no skeleton for ids that exist); looking the id up in
+`src/proxy.ts` (the Next docs allow it, but it puts database access and the demo visibility
+rule in a second place, for every request); awaiting the lookup in the page with an inner
+`<Suspense>` (no skeleton to prefetch, so a click on a link waits for the page's first query).
+
+Known limits: one more primary-key query per page view, also when a link to such a page is
+prefetched. The first byte waits for it. The redirect from `/u/Octo` to `/u/octo` still
+happens in the page, after streaming starts, so it is done by the browser and not with a 308.
+
+New rule: do not add a `loading.tsx` at the root, in `ideas/`, `demos/`, `teams/` or `u/`,
+or directly in one of the `[id]` folders. `tests/e2e/not-found-status.spec.ts` fails if one
+comes back.
