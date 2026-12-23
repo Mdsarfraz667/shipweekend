@@ -495,6 +495,33 @@ are unmerged, and continue from there without redoing merged work.
   evaded; nothing was tested on a real host that cuts connections or in a real older
   browser; the polling endpoint and stream opens have no rate limit yet (follow-up after
   item 3).
+- 2026-12-24 04:25 — `main` after item 5: CI green, 269 Playwright passed / 4 skipped.
+- 2026-12-24 05:40 — Launch item 6 merged (feat/23-health-logging-backup, D-031).
+  `GET /health` runs `SELECT 1` with a 2 s limit and answers 200 or 503 with status,
+  per-check result and a timestamp only (probes share one query, so they hold at most one
+  connection); `GET /health/live` never touches the database. A small logger
+  (`src/lib/logger.ts`, no dependency) writes JSON lines in production and redacts by
+  field name and by value; all `console` calls in `src/` are replaced and ESLint
+  `no-console` keeps it so. `scripts/backup.sh`, `scripts/restore.sh` and `docs/BACKUP.md`
+  document dump and restore; the drill was run locally on seed data and the round trip
+  runs in CI. The app's pool now has limits (`src/config/database.ts`: lock 5 s,
+  statement 12 s, client query 14 s, idle in transaction 20 s, connection 12 s), which
+  closes follow-ups (a) and (b) from item 2: `addTask`, `postUpdate`, participation and
+  the webhook insert answer CONFLICT instead of hanging, and every database error that is
+  turned into a user message is logged with its codes. Security review (no critical or
+  high) asked for fixes, all done except one that was wrong (`errorFormat: "minimal"` is
+  already the default and does not hide query arguments; documented). The first CI run
+  failed on the backup round trip because the runner's PostgreSQL client tools were newer
+  than the 16 server; the scripts now require matching major versions and CI installs
+  `postgresql-client-16`. Branch CI with `main` merged in: 1120 Vitest tests,
+  273 Playwright passed / 4 skipped. Not verified: a connection pooler (PgBouncer-style
+  poolers may refuse the startup settings), a real half-open network, backups on real
+  data or on a schedule. Next still prints uncaught errors itself, unredacted, next to
+  our log line. On this loaded laptop the 12 s connection limit fired once during a
+  Playwright run (two tests failed, passed on rerun); it did not recur on CI.
+  `toggleTask` and `assignTask` are not wrapped and would answer 500 on a lock timeout.
+  Follow-up (c) from item 2 (owner check before the lock in `closeIdea`/`updateIdea`) is
+  still open.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
