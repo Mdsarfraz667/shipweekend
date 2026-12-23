@@ -46,6 +46,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 15 | Idea search + weekend countdown (F-15) | **merged**, tagged `v1.4-search-countdown` | feat/15-search-countdown | 5bc05c5 |
 | 16 | GitHub webhook repo activity (F-16) | **merged**, tagged `v1.5-webhooks` | feat/16-webhooks | 1a7f776 |
 | 17 | Live team updates (F-17) | **merged**, tagged `v1.6-live-team` | feat/17-live-team | 753b23e |
+| 18 | A weekend that has passed (F-18) | **merged**, tagged `v1.7-missed-weekend` | feat/18-missed-weekend | a50df21 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -426,6 +427,27 @@ are unmerged, and continue from there without redoing merged work.
   every 3 s), a real screen reader. No limit on open streams per client.
 - 2026-12-23 08:00 — The six ordered features are done. Next, chosen by me: F-18
   "A weekend that has passed" (spec in docs/FEATURES.md).
+- 2026-12-23 15:10 — Owner asked for the code on GitHub. Repository created
+  (github.com/Mdsarfraz667/shipweekend), `main` and tags v1-core … v1.6-live-team pushed.
+  This replaces the earlier "Do not push" rule; "do not deploy" still stands. The CI
+  workflow ran on GitHub for the first time: one failure, the phone a11y test for the join
+  form (pointer click landed on the fields above the button after the audit's viewport
+  resizes; the CI screenshot showed the button uncovered). Fixed in the test by submitting
+  with the keyboard (2025057); the pointer click at phone width stays covered by
+  `sendJoinRequest`. CI on `main` after the fix: 888 Vitest tests, 225 Playwright passed /
+  4 skipped.
+- 2026-12-24 00:45 — F-18 merged (a50df21) and tagged `v1.7-missed-weekend`. Checked with
+  `main` merged in, on GitHub CI (local Playwright in the repository root is blocked while
+  the owner's dev server runs there): branch run 925 Vitest tests, 237 Playwright passed /
+  4 skipped; the same on `main` after the merge. Local dev database migrated
+  (`IDEA_RESCHEDULED`).
+- 2026-12-24 00:50 — Owner instruction: no new product features after F-18. Launch-readiness
+  pass, one item per branch, same review and merge rules, GitHub CI as the gate, then tag
+  `v1.8-launch-ready`. Items: (1) real 404 for unknown ids, (2) closeIdea lock timeout,
+  (3) rate limiting audit and limits, (4) Playwright against the production build,
+  (5) live-stream cap and polling fallback, (6) /health, structured logging, backups,
+  (7) email notifications with unsubscribe, (8) docs/DEPLOY.md. Do not deploy or change
+  repository settings.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
