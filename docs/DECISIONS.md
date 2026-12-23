@@ -460,15 +460,19 @@ long responses left the page reconnecting forever.
   (over all teams), 20 per network address for signed-out viewers (the team page is public,
   so they get the stream too). A browser opens at most 6 connections to one HTTP/1.1 host,
   so 4 leaves room for normal requests; hidden tabs hold no stream. An address can be a whole
-  school or office, so its cap is higher. The user id comes from the encrypted session cookie
+  school or office, so its cap is higher. An IPv6 client can change its address inside its /64
+  network at will, so IPv6 is counted per /64. The user id comes from the encrypted session cookie
   in the request (`src/server/live/viewer.ts`), without a database read: it picks a counter
   and gives no access. The address is the last one in `X-Forwarded-For`, the one the nearest
   proxy added. Addresses are kept only while a stream is open and are not logged.
 - **Over the cap: 429 with `Retry-After: 120`.** The page then polls and shows no error.
+  The slot is taken before the version query, so a client looping over its cap costs no
+  database work.
 - **No leaked slots.** The slot is freed by the stream's `release()`, which runs once for the
-  time limit, disconnect, cancel, a failed check, a missing team and a failed write. A `HEAD`
-  request gets headers only and takes no slot. If all of that missed a case, the time limit
-  still frees the slot after 50 seconds.
+  time limit, disconnect, cancel, a failed check, a missing team and a failed write. When the
+  first version answers 404 or 500 no stream starts and the handler frees the slot. A `HEAD`
+  request gets headers only and takes no slot. Once a stream has started, the
+  time limit frees its slot after 50 seconds at the latest.
 - **Lifetime.** The server ends a stream after 50 seconds (was 5 minutes), below the 60
   seconds where many hosts and proxies cut. The route also exports `maxDuration = 60` for
   hosts that read it.
@@ -482,9 +486,18 @@ long responses left the page reconnecting forever.
   and then every 10 seconds. A stream that delivers nothing for 10 seconds goes to polling
   directly: a proxy is holding it back. A stream still open after 65 seconds is dead and is
   replaced. While polling, a stream is tried every 2 minutes; polling stops only when that
-  stream delivers a version. A hidden tab has no stream, no polls and no timers.
+  stream delivers a version. A hidden tab has no stream, no polls and no timers; the time of
+  the next stream try is kept, and a stream that was healthy when the tab was hidden clears
+  the failure count.
+- **Spread.** Reconnects, polls and stream retries are each moved by up to 20 % either way, at
+  random. Without it a deploy, which cuts every stream at once, would leave all pages asking
+  in step from then on.
+- **Browsers.** A poll joins its timeout and the page's stop signal by hand, because
+  `AbortSignal.any` is newer than the oldest browsers Next.js supports (Chrome 111, Safari 16.4).
 - **Status line.** "Checking for updates every 10 seconds" only after a poll has succeeded;
-  "Reconnecting…" while polls fail.
+  "Reconnecting…" while polls fail; the browser console names the error once per outage.
+  After a stream that ended normally the line stays "Live" while the next one opens, for at
+  most 3 seconds or until that one fails; otherwise it would flicker every 50 seconds.
 
 **The cap is per server process.** The counter is a map in memory. With several instances, or
 on a serverless host, each one counts for itself: a user can hold up to 4 streams on each, and
@@ -498,8 +511,10 @@ instead of 3); one route with a `?mode=` switch (a cached or misread parameter w
 content type; two addresses are clearer).
 
 Known limits: without a proxy that sets `X-Forwarded-For`, Next.js keeps a value the client
-wrote, so the signed-out cap can be avoided. If a proxy in front adds its own address last,
-many visitors share one key and poll sooner. A change made after the page was rendered but
-before the first version arrived is not seen until the next change; when streams fail from
+wrote. The signed-out cap can then be avoided, and a client can write someone else's address
+and use up that address's 20 slots on purpose; those visitors poll instead. If a proxy in front
+adds its own address last, many visitors share one key and poll sooner. An IPv6 client with more
+than a /64 (some providers give a /56) still gets one cap per /64. A change made after the page was
+rendered but before the first version arrived is not seen until the next change; when streams fail from
 the start that gap is about 3 seconds, or 10 when a proxy holds the stream back. Not tested
 on a real host that cuts connections.

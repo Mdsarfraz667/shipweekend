@@ -768,7 +768,10 @@ page and the team page, plus "Demo due in …" for a started team without a demo
   seconds (a proxy is holding it back) goes to polling at once.
 - **A cap on open streams (D-029).** 4 per signed-in user, 20 per network address for
   signed-out visitors. Above it the server answers 429 and the page polls. The slot is
-  freed in the stream's single `release()`, which every way of ending goes through.
+  taken before the database query and freed in the stream's single `release()`, which every
+  way of ending goes through.
+- **Random spread (D-029).** Delays vary by up to 20 %, so pages cut off together by a deploy
+  do not all come back at the same moments.
 
 **Alternatives rejected**
 - *A websocket.* Data goes one way only; a websocket needs its own server and its own
@@ -788,7 +791,8 @@ page and the team page, plus "Demo due in …" for a started team without a demo
 - The stream cap is a counter in the memory of one server process. With several processes
   or serverless instances each one counts for itself, so the real cap is higher.
 - The signed-out key is the last address in `X-Forwarded-For`. Without a proxy that sets
-  this header, a client can write its own value and get around the signed-out cap.
+  this header, a client can write its own value and get around the signed-out cap, or use
+  up another address's slots (those visitors then poll).
 - The reconnect and polling logic is tested with fake timers and in Playwright on the
   local dev server, not on a real host that cuts connections.
 - A proxy that buffers responses would delay events; the headers ask it not to
