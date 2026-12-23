@@ -315,8 +315,12 @@ export async function toggleTask(
   if (!gate.ok) return gate.result;
   if (!(await findTeamTask(teamId, taskId))) return err("NOT_FOUND", TASK_NOT_FOUND);
 
-  await db.task.updateMany({ where: { id: taskId, teamId }, data: { done } });
-  return ok({ taskId, done });
+  try {
+    await db.task.updateMany({ where: { id: taskId, teamId }, data: { done } });
+    return ok({ taskId, done });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /**
@@ -339,8 +343,12 @@ export async function assignTask(
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
   }
 
-  await db.task.updateMany({ where: { id: taskId, teamId }, data: { assigneeId } });
-  return ok({ taskId, assigneeId });
+  try {
+    await db.task.updateMany({ where: { id: taskId, teamId }, data: { assigneeId } });
+    return ok({ taskId, assigneeId });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /** Members only, until the weekend is over. Adds a progress update authored by the actor. */
