@@ -278,11 +278,15 @@ export async function addTask(
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
   }
 
-  const task = await db.task.create({
-    data: { teamId, title, assigneeId, createdById: actorId, createdAt: deps.now() },
-    select: { id: true },
-  });
-  return ok({ taskId: task.id });
+  try {
+    const task = await db.task.create({
+      data: { teamId, title, assigneeId, createdById: actorId, createdAt: deps.now() },
+      select: { id: true },
+    });
+    return ok({ taskId: task.id });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /** The task, only if it belongs to `teamId` (ids from other teams are not usable). */
@@ -347,9 +351,13 @@ export async function postUpdate(
   const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
 
-  const update = await db.progressUpdate.create({
-    data: { teamId, authorId: actorId, body, createdAt: deps.now() },
-    select: { id: true },
-  });
-  return ok({ updateId: update.id });
+  try {
+    const update = await db.progressUpdate.create({
+      data: { teamId, authorId: actorId, body, createdAt: deps.now() },
+      select: { id: true },
+    });
+    return ok({ updateId: update.id });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }

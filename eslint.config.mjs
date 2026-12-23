@@ -5,6 +5,8 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // Server output goes through src/lib/logger.ts, which redacts secrets (D-031).
+  { files: ["src/**/*.{ts,tsx}"], ignores: ["src/lib/logger.ts"], rules: { "no-console": "error" } },
   globalIgnores([
     ".next/**",
     "out/**",

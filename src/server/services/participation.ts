@@ -4,6 +4,7 @@ import { weekendEnd } from "@/lib/dates";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { err, fromZodError, ok, type Result } from "@/server/result";
+import { translateOrThrow } from "@/server/services/team-lock";
 
 const ID_MAX_LENGTH = 64;
 
@@ -93,6 +94,6 @@ export async function confirmParticipation(
   } catch (error) {
     // A duplicate that raced past the check above.
     if (isUniqueViolation(error)) return err("CONFLICT", "You have already answered for this teammate.");
-    throw error;
+    return translateOrThrow(error);
   }
 }
