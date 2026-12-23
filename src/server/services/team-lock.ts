@@ -5,8 +5,9 @@ import { err, type AppError, type Result } from "@/server/result";
 
 /*
  * The Team row lock and the translation of expected database failures, shared by every
- * service that changes who is on a team or when it runs: join requests, startTeam,
- * rescheduleIdea. Moved out of join-requests.ts unchanged (F-18).
+ * service that writes to a team or its idea: join requests, startTeam, updateTeamSettings,
+ * updateIdea, closeIdea, rescheduleIdea, submitDemo (D-013, D-028). Lock order: Team row
+ * first, then Idea, then child rows.
  */
 
 // ---------------------------------------------------------------------------
@@ -95,7 +96,7 @@ export function translateOrThrow(error: unknown): Result<never> {
 // Team row lock
 // ---------------------------------------------------------------------------
 
-/** Transaction settings for every transaction that locks a Team row (also used by startTeam). */
+/** Transaction settings for every transaction that locks a Team row. */
 export const TEAM_LOCK_TX_OPTIONS = {
   maxWait: JOIN_TX.maxWaitMs,
   timeout: JOIN_TX.timeoutMs,

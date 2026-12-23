@@ -532,8 +532,6 @@ are the last line of defence.**
    boundaries).
 6. A weekend countdown (owner's backlog). In-app notifications are done (§13); email or
    live updates for them are not.
-7. Make `closeIdea` use the same `lockTeam` helper and transaction settings as accept and
-   start (it locks the same row, but without the 5-second `lock_timeout`).
 
 ## What is not verified
 
