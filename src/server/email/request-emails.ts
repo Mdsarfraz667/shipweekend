@@ -1,9 +1,10 @@
 import "server-only";
+import { SEND_TIMEOUT_MS } from "@/config/email";
 import { appOrigin, authSecret } from "@/config/env";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { buildRequestEmail, isUsableAddress, type RequestEmailType } from "@/server/email/messages";
-import type { EmailSender } from "@/server/email/sender";
+import type { EmailMessage, EmailSender } from "@/server/email/sender";
 import { signUnsubscribeToken } from "@/server/email/unsubscribe-token";
 import type { Result } from "@/server/result";
 import type { NotificationRow } from "@/server/services/notifications";
@@ -74,6 +75,23 @@ async function deliverRequestEmails(rows: readonly RequestEmailRow[], sender: Em
   }
 }
 
+class EmailTimeoutError extends Error {
+  override name = "EmailTimeoutError";
+}
+
+/** Rejects after SEND_TIMEOUT_MS, so a provider that never answers cannot hold up the next email. */
+async function sendWithTimeout(sender: EmailSender, message: EmailMessage): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new EmailTimeoutError()), SEND_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([sender.send(message), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Reads the address and the preference now, so a user who just switched emails off gets none. */
 async function deliverOne(
   row: RequestEmailRow,
@@ -92,7 +110,8 @@ async function deliverOne(
     : null;
 
   const token = signUnsubscribeToken(row.userId, secret);
-  await sender.send(
+  await sendWithTimeout(
+    sender,
     buildRequestEmail({
       type: row.type,
       to: recipient.email,

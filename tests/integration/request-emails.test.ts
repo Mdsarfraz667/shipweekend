@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SEND_TIMEOUT_MS } from "@/config/email";
 import { db } from "@/server/db";
 import type { EmailMessage, EmailSender } from "@/server/email/sender";
 import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
@@ -17,6 +18,7 @@ beforeEach(async () => {
   await resetDb();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -181,6 +183,40 @@ describe("sending never touches the action", () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(log.mock.calls)).not.toContain("example.test");
+  });
+
+  it("gives up on a sender that never answers, logs it, and still sends the next email", async () => {
+    const s = await setup();
+    const request = await pending(s);
+    const rival = await createUser({ email: "rival@example.test" });
+    await createJoinRequest({ ideaId: s.idea.id, roleSlotId: s.roleSlots[0]!.id, userId: rival.id });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tried: string[] = [];
+    let firstTried = () => {};
+    const hanging = new Promise<void>((resolve) => (firstTried = resolve));
+    const email: EmailSender = {
+      send: ({ to }) => {
+        tried.push(to);
+        if (tried.length > 1) return Promise.resolve();
+        firstTried();
+        return new Promise(() => {});
+      },
+    };
+    const tasks: Array<() => Promise<void>> = [];
+    const deps = { ...testDeps({ email }), defer: (task: () => Promise<void>) => void tasks.push(task) };
+    expect((await acceptRequest(s.owner.id, request.id, deps)).ok).toBe(true);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const delivery = tasks[0]!();
+    await hanging;
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1);
+    expect(tried).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await delivery;
+
+    expect([...tried].sort()).toEqual(["ben@example.test", "rival@example.test"]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![1]).toMatchObject({ error: "EmailTimeoutError" });
   });
 
   it("without a sender (production, nothing configured) the action works and one warning is logged", async () => {

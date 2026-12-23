@@ -17,8 +17,8 @@ export type EmailMessage = {
 export interface EmailSender {
   /**
    * Hands one message to the provider. Rejects when the provider refuses it; the caller logs
-   * that and carries on. Must give up by itself (use a request timeout of a few seconds):
-   * the next message of the same event waits for this one.
+   * that and carries on. A send that takes longer than SEND_TIMEOUT_MS is logged as failed, but
+   * it is not cancelled: give the request its own, shorter timeout too, so it does not linger.
    */
   send(message: EmailMessage): Promise<void>;
 }
