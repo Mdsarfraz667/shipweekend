@@ -312,6 +312,7 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
 
 All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
+Deploying to production (nothing has been deployed yet): [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Known limits
 
@@ -319,7 +320,8 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   the gate are tested with the test sign-in and a mocked GitHub client (see
   `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
   counts private repositories with `read:user` is unverified; most likely it does not.
-- **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
+- **CI runs on GitHub on every push** and pull request (`.github/workflows/ci.yml`). It never talks to
+  real GitHub sign-in, and it deploys nothing.
 - **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
   GitHub checks, team updates, new tasks, the live routes and the webhook. Profile saves,
   edits, search and public pages have none (see "Rate limits" below).
