@@ -116,6 +116,11 @@ export async function getDemoGallery(
   };
 }
 
+/** True when `getDemoById` would return this demo. A cheap check that runs before the page streams. */
+export async function isPublicDemo(id: string): Promise<boolean> {
+  return (await db.demo.findFirst({ where: { id, ...SHIPPED_DEMO }, select: { id: true } })) !== null;
+}
+
 /** One shipped demo, or null when the id is unknown or the team has not shipped. */
 export async function getDemoById(id: string): Promise<DemoView | null> {
   const row = await db.demo.findFirst({ where: { id, ...SHIPPED_DEMO }, select: demoSelect });

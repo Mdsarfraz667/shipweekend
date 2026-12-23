@@ -67,6 +67,11 @@ export type TeamPage = {
 /** Public user fields only: never email, tokens or gate data. */
 const publicUser = { id: true, username: true, name: true, image: true } as const;
 
+/** A cheap check that runs before the team page streams. Teams are public, so it needs no viewer. */
+export async function teamExists(teamId: string): Promise<boolean> {
+  return (await db.team.findUnique({ where: { id: teamId }, select: { id: true } })) !== null;
+}
+
 /**
  * Everything the team page shows. `viewerId` null = signed out.
  * Returns null for an unknown team id. The chat link is private to members: it is

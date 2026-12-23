@@ -145,6 +145,16 @@ export async function getIdeaDetail(ideaId: string) {
   });
 }
 
+/** A cheap check that runs before the idea page streams. Ideas are public, so it needs no viewer. */
+export async function ideaExists(ideaId: string): Promise<boolean> {
+  return (await db.idea.findUnique({ where: { id: ideaId }, select: { id: true } })) !== null;
+}
+
+/** False for an unknown idea and for someone else's alike, so the caller cannot tell them apart. */
+export async function isIdeaOwner(ideaId: string, userId: string): Promise<boolean> {
+  return (await db.idea.findFirst({ where: { id: ideaId, ownerId: userId }, select: { id: true } })) !== null;
+}
+
 /** True while the owner may still edit or close (idea OPEN and team FORMING). Mirrors the service rule. */
 export function isEditable(idea: Pick<IdeaDetail, "status" | "team">): boolean {
   return idea.status === "OPEN" && idea.team?.status === "FORMING";
