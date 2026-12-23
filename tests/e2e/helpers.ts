@@ -39,16 +39,34 @@ export async function signOut(page: Page): Promise<void> {
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
 }
 
-/** Fails on any serious or critical axe violation (WCAG 2.0/2.1 A and AA rules). */
-export async function expectNoSeriousAxeViolations(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+const TITLE_TIMEOUT = 15_000;
+const WCAG_21_AA = ["wcag2a", "wcag2aa", "wcag21aa"];
+const WCAG_22_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+/**
+ * Every axe scan goes through here. Next.js streams <title> separately from the page and
+ * replaces it on every navigation and refresh, so the document can be untitled for a moment
+ * (docs/TESTING.md). Waits for a title first; a page that never gets one fails here.
+ */
+async function scanWithAxe(page: Page, tags: string[], include?: string) {
+  await expect(page, `${page.url()} never got a document title`).not.toHaveTitle("", { timeout: TITLE_TIMEOUT });
+  const builder = new AxeBuilder({ page }).withTags(tags);
+  return (include ? builder.include(include) : builder).analyze();
+}
+
+/**
+ * Fails on any serious or critical axe violation (WCAG 2.0/2.1 A and AA rules).
+ * `include` limits the scan to one CSS selector.
+ */
+export async function expectNoSeriousAxeViolations(page: Page, include?: string): Promise<void> {
+  const results = await scanWithAxe(page, WCAG_21_AA, include);
   const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 }
 
 /** Fails on an axe violation of ANY impact (WCAG 2.0/2.1 A and AA rules, plus 2.2 AA such as target-size). */
 export async function expectNoAxeViolations(page: Page, where = page.url()): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  const results = await scanWithAxe(page, WCAG_22_AA);
   const found = results.violations.map(
     (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
   );
