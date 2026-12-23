@@ -73,7 +73,7 @@ class TeamLiveStreamState {
       this.controller?.enqueue(encoder.encode(text));
     } catch {
       // The runtime closed or errored the stream without telling us: nobody is reading.
-      this.release();
+      this.finish();
     }
   }
 

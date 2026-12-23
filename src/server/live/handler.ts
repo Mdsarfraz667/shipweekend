@@ -21,7 +21,7 @@ export type LiveRouteContext = { params: Promise<{ id: string }> };
 
 export type TeamVersionHandlerOptions = {
   /** Injected in tests to count or fail checks. */
-  loadVersion?: (teamId: string) => Promise<string | null>;
+  loadVersion?: LoadVersion;
 };
 
 export type TeamLiveHandlerOptions = TeamVersionHandlerOptions & {
@@ -56,24 +56,35 @@ function describeError(error: unknown): string {
   return code ? `${name} ${code}` : name;
 }
 
+type LoadVersion = (teamId: string) => Promise<string | null>;
+
+/** The checked team id, or null for one that no team can have. */
+async function readTeamId(context: LiveRouteContext): Promise<string | null> {
+  const parsed = liveTeamIdSchema.safeParse((await context.params).id);
+  return parsed.success ? parsed.data : null;
+}
+
 /**
  * The one access rule of both routes, the same as the team page's: the page is public, so
  * the team must exist and nothing else. Returns the answer to send when it does not.
  */
-async function readTeamVersion(
-  context: LiveRouteContext,
-  loadVersion: (teamId: string) => Promise<string | null>,
-): Promise<{ teamId: string; version: string } | Response> {
-  const parsed = liveTeamIdSchema.safeParse((await context.params).id);
-  if (!parsed.success) return errorAnswer(404, "Team not found.");
-  const teamId = parsed.data;
+async function readVersion(teamId: string, loadVersion: LoadVersion): Promise<string | Response> {
   try {
-    const version = await loadVersion(teamId);
-    return version === null ? errorAnswer(404, "Team not found.") : { teamId, version };
+    return (await loadVersion(teamId)) ?? errorAnswer(404, "Team not found.");
   } catch (error) {
     console.error(LOG, "could not read the version", teamId, describeError(error));
     return errorAnswer(500, "Internal error.");
   }
+}
+
+/** Takes one of the viewer's slots and returns the function that frees it, or the 429 answer. */
+async function takeSlot(request: Request, limiter: StreamLimiter): Promise<(() => void) | Response> {
+  const slot = await liveViewerSlot(request);
+  const retryAfter = String(Math.ceil(LIVE_CLIENT_TIMING.streamRetryMs / 1000));
+  return (
+    limiter.acquire(slot.key, slot.max) ??
+    errorAnswer(429, "Too many live streams are open.", { "Retry-After": retryAfter })
+  );
 }
 
 /**
@@ -86,25 +97,28 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): Liv
   const { limits = LIVE_STREAM_LIMITS, loadVersion = getTeamLiveVersion, limiter = processLimiter } = options;
 
   return async function GET(request, context) {
-    const found = await readTeamVersion(context, loadVersion);
-    if (found instanceof Response) return found;
-    // Next.js answers HEAD through GET and never reads the body: do not open a stream for it.
-    if (request.method === "HEAD") return new Response(null, { headers: STREAM_HEADERS });
-
-    const slot = await liveViewerSlot(request);
-    const release = limiter.acquire(slot.key, slot.max);
-    if (!release) {
-      const retryAfter = String(Math.ceil(LIVE_CLIENT_TIMING.streamRetryMs / 1000));
-      return errorAnswer(429, "Too many live streams are open.", { "Retry-After": retryAfter });
+    const teamId = await readTeamId(context);
+    if (teamId === null) return errorAnswer(404, "Team not found.");
+    // Next.js answers HEAD through GET and never reads the body: no stream and no slot for it.
+    if (request.method === "HEAD") {
+      const version = await readVersion(teamId, loadVersion);
+      return version instanceof Response ? version : new Response(null, { headers: STREAM_HEADERS });
     }
+    // The slot comes before the query, so a client over its cap costs no database work.
+    const release = await takeSlot(request, limiter);
+    if (release instanceof Response) return release;
     try {
+      const firstVersion = await readVersion(teamId, loadVersion);
+      if (firstVersion instanceof Response) {
+        release();
+        return firstVersion;
+      }
       const body = createTeamLiveStream({
-        firstVersion: found.version,
-        loadVersion: () => loadVersion(found.teamId),
+        firstVersion,
+        loadVersion: () => loadVersion(teamId),
         limits,
         signal: request.signal,
-        onError: (error) =>
-          console.error(LOG, "version check failed, closing the stream", found.teamId, describeError(error)),
+        onError: (error) => console.error(LOG, "version check failed, closing the stream", teamId, describeError(error)),
         onRelease: release,
       });
       return new Response(body, { headers: STREAM_HEADERS });
@@ -123,8 +137,9 @@ export function createTeamVersionHandler(options: TeamVersionHandlerOptions = {}
   const { loadVersion = getTeamLiveVersion } = options;
 
   return async function GET(_request, context) {
-    const found = await readTeamVersion(context, loadVersion);
-    if (found instanceof Response) return found;
-    return Response.json({ version: found.version }, { headers: HEADERS_NO_STORE });
+    const teamId = await readTeamId(context);
+    if (teamId === null) return errorAnswer(404, "Team not found.");
+    const version = await readVersion(teamId, loadVersion);
+    return version instanceof Response ? version : Response.json({ version }, { headers: HEADERS_NO_STORE });
   };
 }

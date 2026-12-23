@@ -31,6 +31,16 @@ describe("liveViewerSlot", () => {
     expect(slot.key).toBe("address:203.0.113.9");
   });
 
+  it.each([
+    ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"],
+    ["2001:DB8:0001:2::9", "2001:db8:1:2::/64"],
+    ["2001:db8::1", "2001:db8:0:0::/64"],
+    ["::ffff:203.0.113.9", "203.0.113.9"],
+    ["not-an-address:1", "not-an-address:1"],
+  ])("keys IPv6 by its /64 network, which one client can use freely (%s)", async (address, key) => {
+    expect((await liveViewerSlot(request({ "x-forwarded-for": address }))).key).toBe(`address:${key}`);
+  });
+
   it("puts viewers without any address under one shared key", async () => {
     expect((await liveViewerSlot(request({}))).key).toBe("address:unknown");
   });

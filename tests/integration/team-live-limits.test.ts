@@ -14,13 +14,19 @@ import { addMember, createIdeaWithTeam, createUser } from "../factories";
 const SECRET = "integration-test-placeholder-secret";
 const COOKIE = "authjs.session-token";
 const FAST: LiveStreamLimits = { checkIntervalMs: 20, heartbeatMs: 60_000, maxDurationMs: 5_000, retryMs: 1_000 };
+/** For the cap tests: no stream ends or queries by itself, however slow the machine is. */
+const LONG: LiveStreamLimits = { ...FAST, checkIntervalMs: 60_000, maxDurationMs: 10 * 60_000 };
 const CHAT = "https://discord.gg/very-private-room";
 
 beforeEach(async () => {
   vi.stubEnv("AUTH_SECRET", SECRET);
   await resetDb();
 });
+/** Every request's controller, so no stream outlives its test and queries during resetDb. */
+let controllers: AbortController[] = [];
 afterEach(() => {
+  for (const controller of controllers) controller.abort();
+  controllers = [];
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -33,6 +39,7 @@ type Viewer = { userId?: string; address?: string; method?: string };
 
 async function request(viewer: Viewer = {}): Promise<{ req: Request; controller: AbortController }> {
   const controller = new AbortController();
+  controllers = [...controllers, controller];
   const headers = new Headers({ "x-forwarded-for": viewer.address ?? "203.0.113.1" });
   if (viewer.userId) headers.set("cookie", await cookieFor(viewer.userId));
   const req = new Request("http://localhost/api/teams/t/live", { headers, signal: controller.signal, method: viewer.method });
@@ -52,7 +59,7 @@ async function seedTeam() {
 /** A stream handler with its own counter, and helpers to fill it. */
 function setup(teamId: string, options: Parameters<typeof createTeamLiveHandler>[0] = {}) {
   const limiter = createStreamLimiter();
-  const handler = createTeamLiveHandler({ limits: FAST, limiter, ...options });
+  const handler = createTeamLiveHandler({ limits: LONG, limiter, ...options });
   const open = async (viewer: Viewer) => {
     const { req, controller } = await request(viewer);
     return { response: await handler(req, ctx(teamId)), controller };
@@ -125,11 +132,46 @@ describe("the cap on open live streams", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     for (const later of [() => Promise.reject(new Error("db down")), () => Promise.resolve(null)]) {
       const loadVersion = vi.fn<(id: string) => Promise<string | null>>(later).mockResolvedValueOnce("a".repeat(32));
-      const { limiter, open } = setup(teamId, { loadVersion });
+      const { limiter, open } = setup(teamId, { limits: FAST, loadVersion });
       expect((await open({ userId: memberId })).response.status).toBe(200);
       expect(limiter.keyCount()).toBe(1);
       await vi.waitFor(() => expect(limiter.keyCount()).toBe(0));
     }
+  });
+
+  it("spends no query on a refused request", async () => {
+    const { teamId, memberId } = await seedTeam();
+    const loadVersion = vi.fn(getTeamLiveVersion);
+    const { open, fill } = setup(teamId, { loadVersion });
+    await fill({ userId: memberId }, LIVE_OPEN_STREAM_CAPS.perUser);
+    loadVersion.mockClear();
+    for (let i = 0; i < 3; i++) expect((await open({ userId: memberId })).response.status).toBe(429);
+    expect(loadVersion).not.toHaveBeenCalled();
+  });
+
+  it("holds the slot while the first version loads and frees it on 404 and 500", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const answers = [
+      { status: 404, answer: () => Promise.resolve(null) },
+      { status: 500, answer: () => Promise.reject(new Error("db down")) },
+    ];
+    for (const { status, answer } of answers) {
+      const limiter = createStreamLimiter();
+      const slotsDuringLoad: number[] = [];
+      const loadVersion = () => {
+        slotsDuringLoad.push(limiter.keyCount());
+        return answer();
+      };
+      const handler = createTeamLiveHandler({ limits: FAST, limiter, loadVersion });
+      expect((await handler((await request()).req, ctx("t1"))).status).toBe(status);
+      expect(slotsDuringLoad).toEqual([1]);
+      expect(limiter.keyCount()).toBe(0);
+    }
+  });
+
+  it("answers 404 for a HEAD request to an unknown team", async () => {
+    const response = await createTeamLiveHandler({ limits: FAST })((await request({ method: "HEAD" })).req, ctx("no-such-team"));
+    expect(response.status).toBe(404);
   });
 
   it("holds no slot when the request was already gone, for an unknown team, or for HEAD", async () => {
