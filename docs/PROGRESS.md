@@ -45,6 +45,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 14 | Owner dashboard (F-14) | **merged**, tagged `v1.3-dashboard` | feat/14-dashboard | 11fd0af |
 | 15 | Idea search + weekend countdown (F-15) | **merged**, tagged `v1.4-search-countdown` | feat/15-search-countdown | 5bc05c5 |
 | 16 | GitHub webhook repo activity (F-16) | **merged**, tagged `v1.5-webhooks` | feat/16-webhooks | 1a7f776 |
+| 17 | Live team updates (F-17) | **merged**, tagged `v1.6-live-team` | feat/17-live-team | 753b23e |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -402,6 +403,29 @@ are unmerged, and continue from there without redoing merged work.
   it could forge events for another team's repository (per-team secrets would fix it);
   no rate limit on the endpoint; the feature is off until `GITHUB_WEBHOOK_SECRET` is
   set in `.env` (docs/SETUP_FOR_HUMAN.md §8).
+
+- 2026-12-23 08:00 — F-17 live team updates merged (753b23e), tagged `v1.6-live-team`.
+  `GET /api/teams/[id]/live` is a Server-Sent Events stream that sends only a hash
+  ("version") of the team's data; the team page calls `router.refresh()` when it
+  changes, so every page rule (chat link for members only) applies as on a normal
+  load. Checks every 3 s, heartbeat every 25 s, closes itself after 5 minutes, closed
+  while the tab is hidden, not opened once the weekend is over. No schema change, no
+  new dependency. No existing test changed.
+  The subagent's own two full Playwright runs each had 2 failures (223 passed), in
+  `gate.spec.ts` then `ideas.spec.ts`, never in the new tests; both files passed alone.
+  My run on the branch (main already in it): lint 0, type-check 0, vitest 65 files /
+  888 tests, build 0, Playwright 225 passed / 4 skipped.
+  Main after the merge: lint 0, type-check 0, vitest 65 files / 888 tests, build 0,
+  race loop 20/20 in 109s, Playwright 225 passed / 4 skipped.
+  Honest note on the flaky runs: this is the third time gate/ideas browser tests have
+  timed out in a full run under load and passed on the next run. I have not found a
+  product bug behind it, but I have not proven there is none. Each full run starts
+  about eight worker browsers against one `next dev` server on a loaded laptop.
+  Not verified: a production `next start`, a real proxy or serverless host (some cut
+  long responses; the browser reconnects), real load (one small query per open page
+  every 3 s), a real screen reader. No limit on open streams per client.
+- 2026-12-23 08:00 — The six ordered features are done. Next, chosen by me: F-18
+  "A weekend that has passed" (spec in docs/FEATURES.md).
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 

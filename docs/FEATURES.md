@@ -303,3 +303,64 @@ page already shows.
 
 **Outcome.** Built on `feat/17-live-team`: `GET /api/teams/[id]/live` (SSE, version only), one snapshot query in `src/server/queries/live.ts`, the "Live" line on the team page (D-025). No schema change, no new dependency.
 One small difference from the design: the chat link's text is not part of the version input; a change to it is seen through `Team.updatedAt`, so the private link never enters the hash. Tested with unit, PostgreSQL integration and Playwright (desktop + phone, two browsers) tests on the local dev server only; not measured under real load or behind a real proxy. Not merged or tagged yet.
+Merged as 753b23e, tagged `v1.6-live-team`. No schema change, no new dependency.
+
+## F-18 A weekend that has passed (tag `v1.7-missed-weekend`)
+
+Chosen by me after the six ordered features. The question I asked: what most helps a
+developer form a team and ship on the weekend? Answer: the weekend date must mean
+something. Today it does not, once it has passed.
+
+**What.** An idea whose weekend is over and whose team never started is "missed":
+
+- The server refuses a new join request, an accept, and "Start the weekend" for it
+  (error `WEEKEND_OVER`, plain message). Today all three still work, which lets a team
+  "start" a weekend that already ended and then never be able to add a task.
+- It is no longer listed on `/ideas` and no longer counts as open on the home page.
+  Its own page stays reachable and says "This weekend has passed" (it already shows
+  that badge).
+- The owner gets one action, on the idea page and on the dashboard: **Move to the next
+  weekend**. It sets the weekend date to the coming Saturday (UTC), keeps the team,
+  its members and its pending requests, and tells members and pending requesters with
+  a notification ("moved to Sat 2 Jan 2027"). Nobody has to post the idea again.
+- The dashboard's next step for a missed idea is "Move it to the next weekend or close
+  it".
+
+**Why.** Recorded as an open gap since the manual pass (docs/PROGRESS.md, "left").
+A missed idea today is a dead end that still accepts people: a developer can request,
+be accepted and then find a team that cannot do anything. Moving the date is the
+honest repair, and it is the most common real case (one person dropped out, the rest
+want to try next week).
+
+**Design.**
+
+- "Weekend over" is the existing rule (Monday 00:00 UTC after the Saturday), from the
+  one existing function; no second definition.
+- The checks go inside the existing locked transactions (`requestToJoin`,
+  `acceptRequest`, `startTeam`), using `deps.now`.
+- `rescheduleIdea(actorId, { ideaId }, deps)`: owner only; only when the team is
+  FORMING, the idea is OPEN and the weekend is over; under the Team row lock; the new
+  date is computed on the server (the client sends no date); notifications written in
+  the same transaction. A started or shipped team can never be moved (D-018 stays:
+  the record is fixed after start).
+- Notifications need a new type. If the notification type is a database enum, this is
+  one small migration (a new enum value), done alone, not in parallel with anything.
+- Seed: one missed idea owned by a seed user, so the state can be seen.
+
+**How it is tested.**
+
+- Unit: the next-Saturday function around week edges (Saturday, Sunday, Monday 00:00,
+  year end).
+- Integration (real PostgreSQL): request, accept and start are each refused with
+  `WEEKEND_OVER` one millisecond after the weekend ends and allowed one millisecond
+  before; browse and the home count leave the idea out; reschedule as a non-owner, on a
+  started team, on a closed idea, and before the weekend is over is refused;
+  a successful reschedule keeps members and pending requests, writes one notification
+  per member and per pending requester and none for the owner; after it, request,
+  accept and start work again; two reschedules at once move the date only once.
+- Playwright, desktop and phone: the owner opens the missed seed idea, sees the notice
+  and the button, moves it, sees the new date and countdown, and the idea is back on
+  `/ideas`; a visitor sees the notice and no request form; a member sees the
+  notification; keyboard only; axe; 320px.
+
+**Outcome.** (pending)
