@@ -544,7 +544,7 @@ are unmerged, and continue from there without redoing merged work.
   without real GitHub (B-001). A timed-out send is abandoned, not cancelled. In the
   development preview the unsubscribe link is redacted, so it cannot be clicked. The
   invalid-token rate limit on `/api/unsubscribe` waits for item 3.
-- 2026-12-24 05:05 — Launch item 3 merged (feat/22-rate-limiting, D-030; the audit is
+- 2026-12-24 03:46 — Launch item 3 merged (feat/22-rate-limiting, D-030; the audit is
   in `docs/notes/22-rate-limiting.md`).
   **Before:** no entry point had a request rate limit. The only related controls were
   the 60-second cooldown on the gate re-check button and the cap on open live streams.
@@ -576,6 +576,70 @@ are unmerged, and continue from there without redoing merged work.
   answering 500. If the database hangs the limiter can wait up to 12 s, longer than
   GitHub waits for a webhook. The README still says CI has never run on GitHub, which is
   no longer true (to be corrected with item 8).
+  CI on `main` after this merge (55a5100): 1367 Vitest tests, 286 Playwright passed /
+  1 flaky / 4 skipped. The flaky one is `live-team.spec.ts:88`, the page-title race in
+  the axe scan (see the entry of 05:40 above); its fix is on `test/26-e2e-flaky-races`,
+  not merged yet.
+- 2026-12-24 04:30 — Follow-up to launch item 2 merged (fix/27-lock-followups, correction
+  under D-028). This closes follow-up (c): `closeIdea`, `updateIdea` and `submitDemo`
+  took the team lock before checking the caller, so someone who was not the owner (or
+  not a member) queued on a lock they could never use; they now get FORBIDDEN from a
+  read without a lock, and the check under the lock still decides. `toggleTask` and
+  `assignTask` answered 500 on a lock timeout and now answer CONFLICT like the other
+  team writers. Tests were written first (5 failed before the fixes). Branch CI: 1375
+  Vitest tests, 286 Playwright passed / 1 flaky (the same title race) / 4 skipped.
+  Not fixed: `createIdea` and the profile, email-setting and notification writers are
+  not wrapped and answer 500 on a statement timeout; if the connection pool is
+  exhausted the new early reads probably answer 500 where CONFLICT came before (read
+  from the code, not tested).
+  CI on `main` after this merge (13ee50b): 102 test files, 287 Playwright passed /
+  4 skipped, 0 flaky.
+- 2026-12-24 05:25 — Flaky end-to-end tests fixed and merged (test/26-e2e-flaky-races).
+  Two causes. (A) The axe `document-title` failures were a test race: Next streams
+  `<title>` separately, so under `next dev` a page can be without a title for a moment
+  after a load, a navigation or a refresh (up to 2 s on a loaded machine). On a
+  production build the title always arrived before the heading, signed out. All specs
+  now scan through one helper in `tests/e2e/helpers.ts` that waits for a non-empty title
+  and fails clearly if none arrives; the copies in six specs are gone and no rule or
+  assertion changed. (B) The 4px overflow at 320px was a real layout bug: user-written
+  text made of one long word could not wrap, and how far it overflowed depended on the
+  fonts. A worst-case test then found the same bug on the landing page (212px), the
+  demo gallery and demo page, team pages, the profile and the join form. Fixed with one
+  base rule, `main { overflow-wrap: anywhere }` in `src/app/globals.css` (tables keep
+  `break-word`); per-element classes were removed. `expectNoHorizontalScroll` was also
+  hiding overflow on the phone project, because it compared with `window.innerWidth`,
+  which grows with the overflow under mobile emulation; it now compares with the layout
+  width and names the elements past the edge. New `tests/e2e/long-words.spec.ts` covers
+  every page that shows user text, for each kind of viewer. Branch CI with `main` merged
+  in: 301 Playwright passed / 4 skipped, 0 flaky, 0 failed. Still possible: a second
+  live refresh that starts while axe is scanning could leave the page untitled; not
+  seen in any run. Not tested: the title on a production build while signed in. User
+  text placed outside `main` later (header, footer) would need its own wrapping.
+  CI on `main` after this merge (d4467c6): 301 Playwright passed / 4 skipped, 0 flaky.
+- 2026-12-24 06:05 — Webhook security fix merged (fix/29-webhook-team-secret, D-034,
+  correcting D-024). Found while writing the deployment guide: D-024 used one app-wide
+  `GITHUB_WEBHOOK_SECRET` that the operator hands to every team owner, and the route
+  trusted the repository named inside the signed payload. So anyone holding that secret
+  could sign a payload naming another team's repository and put false activity (name,
+  branch, commit message, PR title, a github.com link) on that team's page. A test that
+  does exactly this stored a forged row on the old code. It could be abused since F-16
+  (v1.5); no webhook was ever installed and nothing is deployed. Now each team has its
+  own payload URL, `/api/webhooks/github/<team id>`, and its own secret, derived from
+  the app secret with HKDF and never stored. The signature is checked with the URL
+  team's key before any team query; an unknown team, a malformed id and a wrong
+  signature all get the same 401; the raw app secret is refused; the payload must name
+  that team's saved repository. The old URL is gone (404). The owner sees the URL and a
+  "Show webhook secret" button (owner only, checked on the server, 20 an hour, never in
+  the page's HTML, never logged). No schema change. Existing webhook tests moved to the
+  new URL and secret with the same assertions; none deleted. Branch CI with `main`
+  merged in: 1411 Vitest tests, 303 Playwright passed / 4 skipped, 0 flaky.
+  Known limits: an owner knows one derived value and can test guesses of the app secret
+  offline, so it must be long and random (`openssl rand -hex 32`; the code still accepts
+  16 characters); changing the app secret changes every team's secret at once; an owner
+  can still post false activity on their own team's page; no real GitHub delivery has
+  ever been received. The builder could not run Playwright locally after the last merge
+  of `main` (a safety check blocked its lock command and it did not retry); CI ran the
+  full suite on that code.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 

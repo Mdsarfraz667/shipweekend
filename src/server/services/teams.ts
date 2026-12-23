@@ -130,7 +130,8 @@ export const GOAL_LOCKED = "The goal is locked once the team has started.";
 
 type Gate = { ok: true; access: TeamAccess } | { ok: false; result: Result<never> };
 
-async function requireRole(teamId: string, actorId: string, role: "member" | "owner"): Promise<Gate> {
+/** The actor's role comes from the TeamMember table, never from the client. */
+export async function requireRole(teamId: string, actorId: string, role: "member" | "owner"): Promise<Gate> {
   const access = await loadAccess(teamId, actorId);
   if (!access) return { ok: false, result: err("NOT_FOUND", TEAM_NOT_FOUND) };
   if (role === "owner" && !access.isOwner) return { ok: false, result: err("FORBIDDEN", OWNER_ONLY) };
@@ -315,8 +316,12 @@ export async function toggleTask(
   if (!gate.ok) return gate.result;
   if (!(await findTeamTask(teamId, taskId))) return err("NOT_FOUND", TASK_NOT_FOUND);
 
-  await db.task.updateMany({ where: { id: taskId, teamId }, data: { done } });
-  return ok({ taskId, done });
+  try {
+    await db.task.updateMany({ where: { id: taskId, teamId }, data: { done } });
+    return ok({ taskId, done });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /**
@@ -339,8 +344,12 @@ export async function assignTask(
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
   }
 
-  await db.task.updateMany({ where: { id: taskId, teamId }, data: { assigneeId } });
-  return ok({ taskId, assigneeId });
+  try {
+    await db.task.updateMany({ where: { id: taskId, teamId }, data: { assigneeId } });
+    return ok({ taskId, assigneeId });
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /** Members only, until the weekend is over. Adds a progress update authored by the actor. */

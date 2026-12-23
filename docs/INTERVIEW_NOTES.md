@@ -668,7 +668,7 @@ page and the team page, plus "Demo due in …" for a started team without a demo
 
 **Decisions**
 - **A route handler, not a server action.** GitHub posts JSON with its own headers, so
-  `src/app/api/webhooks/github/route.ts` (`POST` only, Node.js runtime, dynamic) is the
+  `src/app/api/webhooks/github/[teamId]/route.ts` (`POST` only, Node.js runtime, dynamic) is the
   natural fit. It has no session, cookies or CSRF token: the HMAC signature *is* the
   authentication. The proxy's matcher already skips `/api`.
 - **Verify before parsing.** The body is read once as raw bytes (capped at 1 MB, also for
@@ -677,18 +677,22 @@ page and the team page, plus "Demo due in …" for a started team without a demo
 - **Thin route, pure core.** `src/lib/github-webhook.ts` holds signature check, URL
   normalisation, schemas and payload → event mapping (all unit-tested without a database);
   `recordRepoEvent` in `src/server/services/repo-events.ts` matches teams and inserts.
-- **Matching by repository, only for started teams.** The normalised `repository.html_url`
-  must equal a STARTED or SHIPPED team's normalised `repoUrl`; a shared repository gets one
-  row per such team (unique `(deliveryId, teamId)`), FORMING teams get none (D-024).
+- **A URL and a secret per team (D-034).** The team id is in the URL, and the secret is derived
+  from the app secret and that id with HKDF, so nothing is stored. The team must also be STARTED
+  or SHIPPED and the normalised `repository.html_url` must equal its `repoUrl`. Two teams with
+  one repository each add their own webhook.
+- **The first version had a hole.** One secret for all teams, and the team chosen from the payload:
+  any owner could sign activity for any other team. The repository name proves nothing, because
+  the sender writes it. Found in review before anything was deployed.
 - **Replays by constraint.** `INSERT … ON CONFLICT DO NOTHING` on `(deliveryId, teamId)`:
   a replay answers 200 and writes nothing, and five concurrent copies leave one row.
 - **Store little, render as text.** Login, branch, count, first commit line, PR number and
   title, a github.com link. The sentence is built at read time and rendered by React.
 
 **Alternatives rejected**
-- *Per-team secrets.* Generating, encrypting, showing once and rotating a secret per team
-  is a lot of UI and storage for a weekend app. The repository match already means the app
-  secret alone cannot write into a team that did not save that repository.
+- *A stored random secret per team.* It would allow rotation for one team, but needs a
+  migration and encryption at rest. Deriving it needs neither; the price is that rotation
+  changes every team's secret at once.
 - *A GitHub App with an installation flow.* Private key, installation tokens, permission
   screens: a large surface for a read-only list, and the brief forbids user tokens here.
 - *Polling the GitHub API.* Needs a token per team, burns rate limits, is late, and runs a
@@ -711,9 +715,9 @@ page and the team page, plus "Demo due in …" for a started team without a demo
    delivery id is the replay protection.)
 4. *Two identical deliveries at the same moment?* Both run `ON CONFLICT DO NOTHING`; the
    database lets exactly one insert. No check-then-insert race.
-5. *What if someone has the secret?* They still can only write into teams whose saved
-   repository matches the payload, and only short validated text. Rotation is: new value
-   in the environment and in each repository's webhook settings.
+5. *What if someone has a team's secret?* They can write short validated text to that one
+   team's page, and to no other. The owner always has it, so repo activity is information, not
+   proof. Rotation is a new app secret, after which every owner copies their new team secret.
 6. *Why 202 for an unknown repository instead of 404?* The delivery was authentic; there is
    just nobody to show it to. 2xx stops GitHub from flagging the hook as failing and tells
    a prober nothing about which repositories are connected.

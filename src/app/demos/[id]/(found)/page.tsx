@@ -40,7 +40,7 @@ export default async function DemoDetailPage({ params }: PageProps<"/demos/[id]"
         <p className="font-mono text-sm font-semibold uppercase tracking-widest text-accent-ink">
           Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
-        <h1 id="demo-title" className="text-3xl [overflow-wrap:anywhere] sm:text-4xl">
+        <h1 id="demo-title" className="text-3xl sm:text-4xl">
           {demo.title}
         </h1>
         <StackTags stack={demo.stack} />
@@ -53,7 +53,7 @@ export default async function DemoDetailPage({ params }: PageProps<"/demos/[id]"
             <h2 id="about-heading" className="text-xl">
               About the project
             </h2>
-            <p className="whitespace-pre-line [overflow-wrap:anywhere]">{demo.description}</p>
+            <p className="whitespace-pre-line">{demo.description}</p>
           </section>
         </div>
 

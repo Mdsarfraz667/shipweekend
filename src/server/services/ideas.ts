@@ -17,6 +17,7 @@ type Tx = Prisma.TransactionClient;
 /** The idea id arrives as a bound server-action argument: any JSON value a hand-made call sends. */
 const ideaIdSchema = z.string().trim().min(1).max(64);
 const IDEA_NOT_FOUND = "This idea does not exist.";
+const OWNER_ONLY = "Only the owner can change this idea.";
 
 function parseIdeaId(ideaId: unknown): string | null {
   const parsed = ideaIdSchema.safeParse(ideaId);
@@ -65,6 +66,14 @@ export async function createIdea(actorId: string, input: unknown, deps: Deps): P
   return ok({ id });
 }
 
+/** Owner check without a lock, so strangers never queue on the team row. Re-checked under the lock. */
+async function requireIdeaOwner(actorId: string, ideaId: string): Promise<Result<null>> {
+  const idea = await db.idea.findUnique({ where: { id: ideaId }, select: { ownerId: true } });
+  if (!idea) return err("NOT_FOUND", IDEA_NOT_FOUND);
+  if (idea.ownerId !== actorId) return err("FORBIDDEN", OWNER_ONLY);
+  return ok(null);
+}
+
 type LockedIdea = {
   id: string;
   ownerId: string;
@@ -96,8 +105,8 @@ async function loadForOwnerChange(tx: Tx, actorId: string, ideaId: string): Prom
       },
     },
   });
-  if (!idea) return err("NOT_FOUND", "This idea does not exist.");
-  if (idea.ownerId !== actorId) return err("FORBIDDEN", "Only the owner can change this idea.");
+  if (!idea) return err("NOT_FOUND", IDEA_NOT_FOUND);
+  if (idea.ownerId !== actorId) return err("FORBIDDEN", OWNER_ONLY);
   if (idea.status !== "OPEN") return err("RULE_VIOLATION", "This idea is closed.");
   if (!idea.team || idea.team.status !== "FORMING") {
     return err("RULE_VIOLATION", "The team has already started, so the idea can no longer be changed.");
@@ -105,12 +114,18 @@ async function loadForOwnerChange(tx: Tx, actorId: string, ideaId: string): Prom
   return ok(idea);
 }
 
-/** Runs an owner-only change under the Team row lock; a lock wait that times out is CONFLICT "try again". */
+/**
+ * Runs an owner-only change under the Team row lock; a lock wait that times out is CONFLICT
+ * "try again". Anyone but the owner is refused before the lock (D-028).
+ */
 async function changeAsOwner(
   actorId: string,
   ideaId: string,
   change: (tx: Tx, idea: LockedIdea) => Promise<Result<{ id: string }>>,
 ): Promise<Result<{ id: string }>> {
+  const owner = await requireIdeaOwner(actorId, ideaId);
+  if (!owner.ok) return owner;
+
   try {
     return await db.$transaction(async (tx) => {
       const loaded = await loadForOwnerChange(tx, actorId, ideaId);
@@ -169,10 +184,8 @@ export async function updateIdea(
   const parsed = parseInput(input, deps);
   if (!parsed.ok) {
     // Permission errors win over validation errors so a stranger learns nothing about the form.
-    const exists = await db.idea.findUnique({ where: { id: ideaId }, select: { ownerId: true } });
-    if (!exists) return err("NOT_FOUND", "This idea does not exist.");
-    if (exists.ownerId !== actorId) return err("FORBIDDEN", "Only the owner can change this idea.");
-    return parsed;
+    const owner = await requireIdeaOwner(actorId, ideaId);
+    return owner.ok ? parsed : owner;
   }
   const data = parsed.data;
 

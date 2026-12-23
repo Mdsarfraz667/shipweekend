@@ -4,13 +4,6 @@ import { formatTimestamp } from "@/lib/format-date";
 import type { RepoEventView } from "@/server/queries/repo-events";
 import { ExternalLink } from "./external-link";
 
-/** What the owner needs to add the webhook. The secret itself is never passed to the page. */
-export type WebhookSetup = {
-  /** `<app origin>/api/webhooks/github`, or null when AUTH_URL is not set. */
-  payloadUrl: string | null;
-  secretConfigured: boolean;
-};
-
 function linkLabel(event: RepoEventView): string {
   if (event.type === "PUSH") return "Compare on GitHub";
   if (event.prNumber !== null) return `Pull request #${event.prNumber} on GitHub`;
@@ -43,7 +36,7 @@ export function RepoActivitySection({ events, isOwner }: RepoActivitySectionProp
         <ul className="space-y-2" aria-labelledby="repo-activity-heading" data-testid="repo-activity">
           {events.map((event) => (
             <li key={event.id} className="rounded-md border border-line bg-surface p-3">
-              <p className="break-words">{describeRepoEvent(event)}</p>
+              <p>{describeRepoEvent(event)}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <time dateTime={event.occurredAt.toISOString()} className="font-mono text-ink-muted">
                   {formatTimestamp(event.occurredAt)}
@@ -55,39 +48,5 @@ export function RepoActivitySection({ events, isOwner }: RepoActivitySectionProp
         </ul>
       )}
     </section>
-  );
-}
-
-type ConnectRepoActivityProps = { hasRepoUrl: boolean; webhook: WebhookSetup };
-
-/** Owner-only block in the Links card: how to add the GitHub webhook. */
-export function ConnectRepoActivity({ hasRepoUrl, webhook }: ConnectRepoActivityProps) {
-  return (
-    <div className="space-y-2 border-t border-line pt-4 text-sm" data-testid="connect-repo-activity">
-      <h3 className="text-base font-bold">Connect repo activity</h3>
-      {!hasRepoUrl ? (
-        <p className="text-ink-muted">Save the repository link first.</p>
-      ) : !webhook.secretConfigured ? (
-        <p className="text-ink-muted">
-          Webhook secret is not configured on this server. Ask the person who runs ShipWeekend to set it.
-        </p>
-      ) : (
-        <ol className="list-decimal space-y-1 pl-5">
-          <li>On GitHub, open the repository&apos;s Settings → Webhooks → Add webhook.</li>
-          <li>
-            Payload URL:{" "}
-            <code className="break-all font-mono" data-testid="webhook-payload-url">
-              {webhook.payloadUrl ?? "<this site's address>/api/webhooks/github"}
-            </code>
-          </li>
-          <li>
-            Content type: <code className="font-mono">application/json</code>
-          </li>
-          <li>Secret: ask the person who runs ShipWeekend. It is never shown on this page.</li>
-          <li>Events: choose &ldquo;Let me select individual events&rdquo;, then tick Pushes and Pull requests.</li>
-          <li>Save. GitHub sends a ping, which appears under Repo activity.</li>
-        </ol>
-      )}
-    </div>
   );
 }

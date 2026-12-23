@@ -97,6 +97,14 @@ export const RATE_LIMITS = {
     onError: "refuse",
     message: "You have added a lot of tasks in a short time.",
   },
+  /** Nobody needs it often: it is pasted into GitHub once. */
+  webhookSecret: {
+    name: "webhook-secret",
+    limit: 20,
+    windowSeconds: HOUR,
+    onError: "refuse",
+    message: "You have shown the webhook secret many times.",
+  },
 } as const satisfies Record<string, RateLimitRule>;
 
 /** Ended windows deleted each time a new window starts. More than one, so the table shrinks. */

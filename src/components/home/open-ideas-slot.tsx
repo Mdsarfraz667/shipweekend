@@ -32,12 +32,12 @@ function OpenIdeaCard({ idea }: { idea: IdeaCard }) {
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
           Weekend of <time dateTime={idea.weekendDate.toISOString().slice(0, 10)}>{formatWeekendDate(idea.weekendDate)}</time>
         </p>
-        <h3 id={titleId} className="text-base leading-snug [overflow-wrap:anywhere]">
+        <h3 id={titleId} className="text-base leading-snug">
           <Link href={`/ideas/${idea.id}`} className="text-ink">
             {idea.title}
           </Link>
         </h3>
-        <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">{excerpt(idea.problem, PROBLEM_LENGTH)}</p>
+        <p className="text-sm text-ink-muted">{excerpt(idea.problem, PROBLEM_LENGTH)}</p>
         <StackTags stack={idea.stack} label={`Stack for ${idea.title}`} />
         <p className="mt-auto text-sm">
           <span className="font-semibold">Open roles:</span>{" "}

@@ -56,7 +56,7 @@ export function TasksSection({ teamId, tasks, members, isMember: isTeamMember, w
         <ul className="space-y-2">
           {tasks.map((task) => (
             <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface p-3">
-              <span className={cn("min-w-0 break-words", task.done && "text-ink-muted line-through")}>
+              <span className={cn("min-w-0", task.done && "text-ink-muted line-through")}>
                 {task.title}
                 <span className="sr-only">{task.done ? " (done)" : " (not done)"}</span>
               </span>
@@ -100,7 +100,7 @@ export function UpdatesSection({ teamId, updates, isMember: isTeamMember, weeken
                     {formatTimestamp(update.createdAt)}
                   </time>
                 </div>
-                <p className="mt-2 whitespace-pre-line break-words">{update.body}</p>
+                <p className="mt-2 whitespace-pre-line">{update.body}</p>
               </li>
             );
           })}

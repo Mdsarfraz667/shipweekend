@@ -1,4 +1,4 @@
-/** GitHub webhook limits (docs/FEATURES.md F-16, docs/DECISIONS.md D-024). */
+/** GitHub webhook limits (docs/FEATURES.md F-16, docs/DECISIONS.md D-024 and D-034). */
 export const WEBHOOK_LIMITS = {
   /** Largest accepted request body: 1 MB. Bigger deliveries get 413 before any parsing. */
   maxBodyBytes: 1024 * 1024,
@@ -14,8 +14,10 @@ export const WEBHOOK_LIMITS = {
   eventsShown: 20,
 } as const;
 
-/** Path of the webhook route; the payload URL is the app origin + this. */
-export const GITHUB_WEBHOOK_PATH = "/api/webhooks/github";
+/** Path of one team's webhook route (D-034); the payload URL is the app origin + this. */
+export function githubWebhookPath(teamId: string): string {
+  return `/api/webhooks/github/${encodeURIComponent(teamId)}`;
+}
 
 /** Events the route accepts; every other X-GitHub-Event gets 204 and nothing is stored. */
 export const GITHUB_WEBHOOK_EVENTS = ["ping", "push", "pull_request"] as const;

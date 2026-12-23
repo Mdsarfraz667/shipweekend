@@ -82,6 +82,19 @@
     text-underline-offset: 0.2em;
   }
 
+  /*
+   * User-written text can be one very long word. "anywhere", unlike "break-word", also lets
+   * flex and grid items shrink below that word. Tables hold no user text: "anywhere" would
+   * let their columns get narrower than an ordinary word.
+   */
+  main {
+    overflow-wrap: anywhere;
+  }
+
+  main table {
+    overflow-wrap: break-word;
+  }
+
   /* Visible focus everywhere, keyboard only. */
   :focus-visible {
     outline: 3px solid var(--color-focus);

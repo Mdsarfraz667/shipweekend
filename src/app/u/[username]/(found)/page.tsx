@@ -72,7 +72,7 @@ export default async function PublicProfilePage({ params }: PageProps<"/u/[usern
         <Avatar name={name} image={profile.image} size={AVATAR_SIZE} />
         <div className="min-w-0 flex-1 space-y-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h1 className="text-2xl break-words">{name}</h1>
+            <h1 className="text-2xl">{name}</h1>
             {profile.verified ? (
               <span data-testid="verified-badge" className="inline-flex">
                 <VerifiedBadge />
@@ -81,7 +81,7 @@ export default async function PublicProfilePage({ params }: PageProps<"/u/[usern
           </div>
           <p className="font-mono text-sm text-ink-muted">@{profile.username}</p>
           {profile.bio ? (
-            <p className="max-w-prose whitespace-pre-line break-words">{profile.bio}</p>
+            <p className="max-w-prose whitespace-pre-line">{profile.bio}</p>
           ) : (
             <p className="text-ink-muted">No bio yet.</p>
           )}

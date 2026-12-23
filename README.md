@@ -31,9 +31,9 @@ a demo sees how long is left to submit it. All of it is computed on the server i
 
 A team's page also shows **Repo activity**: pushes, pull requests opened, merged or closed,
 and the setup ping, delivered by a GitHub webhook that the team owner adds to the
-repository (the Links card shows the payload URL and steps). Deliveries are verified with
-an HMAC signature before anything is read, matched to the team by its saved repository
-link, and stored as a few short fields; the app never calls GitHub for this. It has only
+repository (the Links card shows the steps, the team's own payload URL and, on request, its
+own secret). Deliveries are verified with an HMAC signature before anything is read, must
+name the team's saved repository, and are stored as a few short fields; the app never calls GitHub for this. It has only
 been tested with mocked, signed deliveries: no real GitHub delivery has been received yet.
 
 The team page also **updates itself**. When a teammate adds or ticks a task, posts an
@@ -125,7 +125,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
 | `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored when `NODE_ENV=production`. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
-| `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
+| `GITHUB_WEBHOOK_SECRET` | Key from which the webhook secret of each team is derived (repo activity, D-034). Give it to nobody; it does not work as a webhook secret itself. Must be random; at least 16 characters; unset or shorter → the webhook route answers 503 and the owner sees "Webhook secret is not configured on this server". Changing it changes the secret of every team. Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
 | `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
@@ -323,7 +323,7 @@ Deploying to production (nothing has been deployed yet): [`docs/DEPLOY.md`](docs
 - **CI runs on GitHub on every push** and pull request (`.github/workflows/ci.yml`). It never talks to
   real GitHub sign-in, and it deploys nothing.
 - **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
-  GitHub checks, team updates, new tasks, the live routes and the webhook. Profile saves,
+  GitHub checks, team updates, new tasks, showing the webhook secret, the live routes and the webhook. Profile saves,
   edits, search and public pages have none (see "Rate limits" below).
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
@@ -380,14 +380,14 @@ clock). See `docs/DECISIONS.md` D-022.
 
 ## Repo activity from a GitHub webhook (F-16)
 
-`POST /api/webhooks/github` (`src/app/api/webhooks/github/route.ts`) receives GitHub
+`POST /api/webhooks/github/<team id>` (`src/app/api/webhooks/github/[teamId]/route.ts`) receives GitHub
 `ping`, `push` and `pull_request` deliveries and shows them on `/teams/[id]` under
 **Repo activity** (newest 20, public like the repository link). The owner's Links card has
-a "Connect repo activity" block with the payload URL (`AUTH_URL` + the route) and the steps
-to add the webhook; setup for the operator is in `docs/SETUP_FOR_HUMAN.md` §8. Pure
+a "Connect repo activity" block with the team's payload URL (`AUTH_URL` + the route), a button
+that shows the team's secret, and the steps to add the webhook; setup for the operator is in `docs/SETUP_FOR_HUMAN.md` §8. Pure
 helpers: `src/lib/github-webhook.ts`; storage: `src/server/services/repo-events.ts`
 (`RepoEvent` table, migration `20261222231925_repo_events`); read:
-`src/server/queries/repo-events.ts`. See `docs/DECISIONS.md` D-024.
+`src/server/queries/repo-events.ts`. See `docs/DECISIONS.md` D-024 and D-034.
 
 Security notes:
 
@@ -395,10 +395,15 @@ Security notes:
   `X-Hub-Signature-256` is checked as HMAC SHA-256 with `crypto.timingSafeEqual` before
   any parsing. Missing, wrong, `sha1=` or malformed signatures → 401. No secret configured
   → 503 and nothing stored.
-- **One app-wide secret** (`GITHUB_WEBHOOK_SECRET`) from the environment; never committed,
-  rendered or logged. The owner's page says whether it is configured, never what it is.
-- **A valid signature is not enough to write.** The payload's repository must normalise to
-  the saved `repoUrl` of a STARTED or SHIPPED team; otherwise 202 and nothing stored.
+- **One secret per team**, derived from `GITHUB_WEBHOOK_SECRET` and the team id (HKDF) and never
+  stored. It can only write to that team. The team's owner gets it with a button (server-side
+  owner check, 20 an hour); it is not in the page's HTML and not logged. The app-wide value is
+  shown to nobody and is refused as a signature key.
+- **Rotation is for all teams at once**: a new `GITHUB_WEBHOOK_SECRET` changes every team's
+  secret, and each owner must copy the new one into GitHub. One team's secret cannot be changed alone.
+- **An unknown team id gets the same 401 as a wrong signature**, without a query for the team.
+- **A valid signature is not enough to write.** The team must be STARTED or SHIPPED and the
+  payload's repository must normalise to its saved `repoUrl`; otherwise 202 and nothing stored.
 - **Replays are no-ops**: unique `(deliveryId, teamId)` + `ON CONFLICT DO NOTHING` → 200,
   one row, also for concurrent duplicates.
 - **Only short, validated text is stored** (login pattern, branch ≤ 255, first commit line
@@ -418,6 +423,7 @@ Security notes:
 | Other GitHub checks (opening "Post an idea", posting, joining with an old result) | 10 an hour, and 60 seconds apart after an error | user |
 | Post a team update | 30 an hour | user |
 | Add a team task | 60 an hour | user |
+| Show the team's webhook secret | 20 an hour | user |
 | GitHub webhook deliveries | 300 a minute | client address |
 | Open or send an unsubscribe link with a wrong token | 60 in 10 minutes; valid links have no limit | client address |
 | Open a live stream | 30 a minute (signed out: 150) | user (signed out: client address) |

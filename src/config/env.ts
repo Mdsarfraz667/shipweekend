@@ -23,8 +23,8 @@ export function githubApiMode(env: EnvLike = process.env): "live" | "mock" {
 export const GITHUB_WEBHOOK_SECRET_MIN_LENGTH = 16;
 
 /**
- * The one app-wide secret GitHub signs webhook deliveries with (F-16, D-024).
- * Null when unset or shorter than GITHUB_WEBHOOK_SECRET_MIN_LENGTH: the route then
+ * Key material for the webhook secret of every team (D-034, src/lib/webhook-secret.ts). It is
+ * never given to anyone and never accepted as a signature key itself. Null when unset or shorter than GITHUB_WEBHOOK_SECRET_MIN_LENGTH: the route then
  * answers 503 and stores nothing. Never log or render the value.
  */
 export function githubWebhookSecret(env: EnvLike = process.env): string | null {

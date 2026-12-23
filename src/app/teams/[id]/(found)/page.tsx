@@ -5,7 +5,8 @@ import { Card } from "@/components/ui";
 import { DemoSlot } from "@/components/teams/demo-slot";
 import { MembersList } from "@/components/teams/members-list";
 import { ParticipationSlot } from "@/components/teams/participation-slot";
-import { RepoActivitySection, type WebhookSetup } from "@/components/teams/repo-activity";
+import type { WebhookSetup } from "@/components/teams/connect-repo-activity";
+import { RepoActivitySection } from "@/components/teams/repo-activity";
 import { LiveUpdates } from "@/components/teams/live-updates";
 import { GoalSection, LinksSection } from "@/components/teams/plan-section";
 import { TeamHeader } from "@/components/teams/team-header";
@@ -15,7 +16,7 @@ import { getDeps } from "@/server/deps";
 import { getRepoEvents } from "@/server/queries/repo-events";
 import { getTeamPage } from "@/server/queries/teams";
 import { appOrigin, githubWebhookSecret } from "@/config/env";
-import { GITHUB_WEBHOOK_PATH } from "@/config/webhooks";
+import { githubWebhookPath } from "@/config/webhooks";
 
 /** One query per request, shared by generateMetadata and the page. */
 const loadTeamPage = cache(async (teamId: string) => {
@@ -36,10 +37,10 @@ export default async function TeamPage({ params }: PageProps<"/teams/[id]">) {
 
   const { team, idea, members, tasks, updates, viewer } = page;
   const repoEvents = await getRepoEvents(team.id);
-  // Only whether a secret exists reaches the page, never the value.
+  // Only whether a secret exists reaches the page. The owner asks for the value with a button (D-034).
   const origin = appOrigin();
   const webhook: WebhookSetup = {
-    payloadUrl: origin ? `${origin}${GITHUB_WEBHOOK_PATH}` : null,
+    payloadUrl: `${origin ?? "<this site's address>"}${githubWebhookPath(team.id)}`,
     secretConfigured: githubWebhookSecret() !== null,
   };
 

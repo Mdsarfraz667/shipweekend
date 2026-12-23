@@ -17,7 +17,7 @@ import { closeIdea, updateIdea } from "@/server/services/ideas";
 import { rescheduleIdea } from "@/server/services/reschedule";
 import { confirmParticipation } from "@/server/services/participation";
 import { recordRepoEvent } from "@/server/services/repo-events";
-import { addTask, postUpdate, updateTeamSettings } from "@/server/services/teams";
+import { addTask, assignTask, postUpdate, toggleTask, updateTeamSettings } from "@/server/services/teams";
 import { resetDb } from "../setup/reset-db";
 import { addMember, createIdeaWithTeam, createJoinRequest, createUser, startTeam, testDeps } from "../factories";
 
@@ -31,6 +31,7 @@ const BUSY = {
 const LOCK_ROW = {
   Team: `SELECT id FROM "Team" WHERE id = $1 FOR UPDATE`,
   Idea: `SELECT id FROM "Idea" WHERE id = $1 FOR UPDATE`,
+  Task: `SELECT id FROM "Task" WHERE id = $1 FOR UPDATE`,
 } as const;
 
 let holder: Client;
@@ -190,7 +191,7 @@ describe("inserts that only point to the team, and the connection's lock timeout
       (t) => confirmParticipation(t.ownerId, { teamId: t.teamId, subjectId: t.mateId, tookPart: true }, afterWeekend(t)),
       () => db.participationConfirmation.count(),
     ],
-    ["recordRepoEvent", (t) => recordRepoEvent({ deliveryId: "delivery-1", repoUrl: t.repoUrl, event }, testDeps()), () => db.repoEvent.count()],
+    ["recordRepoEvent", (t) => recordRepoEvent({ teamId: t.teamId, deliveryId: "delivery-1", repoUrl: t.repoUrl, event }, testDeps()), () => db.repoEvent.count()],
   ])(
     "%s returns CONFLICT while the team stays locked, then saves",
     async (_name, write, count) => {
@@ -204,6 +205,45 @@ describe("inserts that only point to the team, and the connection's lock timeout
 
       expect(await write(team)).toMatchObject({ ok: true });
       expect(await count()).toBe(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("task changes and the connection's lock timeout (D-028, D-031)", () => {
+  async function teamWithTask() {
+    const { owner, team } = await setup();
+    await startTeam(team.id);
+    const task = await db.task.create({ data: { teamId: team.id, title: "Write the list", createdById: owner.id } });
+    return { ownerId: owner.id, teamId: team.id, taskId: task.id };
+  }
+  type WithTask = Awaited<ReturnType<typeof teamWithTask>>;
+
+  it.each<[string, (t: WithTask) => Promise<Result<unknown>>, (t: WithTask) => { done: boolean; assigneeId: string | null }]>([
+    [
+      "toggleTask",
+      (t) => toggleTask(t.ownerId, { teamId: t.teamId, taskId: t.taskId, done: true }, testDeps()),
+      () => ({ done: true, assigneeId: null }),
+    ],
+    [
+      "assignTask",
+      (t) => assignTask(t.ownerId, { teamId: t.teamId, taskId: t.taskId, assigneeId: t.ownerId }, testDeps()),
+      (t) => ({ done: false, assigneeId: t.ownerId }),
+    ],
+  ])(
+    "%s returns CONFLICT and changes nothing while the task stays locked, then saves",
+    async (_name, write, saved) => {
+      const ids = await teamWithTask();
+      const readTask = () => db.task.findUniqueOrThrow({ where: { id: ids.taskId } });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      expect(await callWhileLocked("Task", ids.taskId, () => write(ids))).toEqual(BUSY);
+      expect(await readTask()).toMatchObject({ done: false, assigneeId: null });
+      expect(String(warn.mock.calls[0]?.[0])).toContain('sqlState="55P03"');
+      warn.mockRestore();
+
+      expect(await write(ids)).toMatchObject({ ok: true });
+      expect(await readTask()).toMatchObject(saved(ids));
     },
     TEST_TIMEOUT_MS,
   );
