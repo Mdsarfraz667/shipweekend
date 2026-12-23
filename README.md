@@ -388,9 +388,10 @@ masked. The unsubscribe link in it works.
 
 **Plug in a provider.** `EmailSender` in `src/server/email/sender.ts` has one method, `send`.
 Write a sender for the provider, then add a case for its name in `createEmailSender()`, which
-reads `EMAIL_PROVIDER`; the comment there lists the steps. It must time out by itself, throw when
-the provider refuses, and pass on `message.headers` (the one-click `List-Unsubscribe` headers).
-Until then production logs "emails are skipped" once and sends nothing.
+reads `EMAIL_PROVIDER`; the comment there lists the steps. It should time out by itself (after 10 seconds the
+app gives up on a send anyway), throw when the provider refuses, and pass on `message.headers` (the one-click `List-Unsubscribe` headers).
+Until then production logs "emails are skipped" once, sends nothing, and the settings page says
+that emails are not available yet.
 
 **Turning emails off.** One switch covers all three: "Email me about join requests" on
 `/settings/profile`, on by default. Every email also links to `/unsubscribe`, which works without

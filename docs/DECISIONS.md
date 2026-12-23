@@ -607,18 +607,32 @@ Join request received, accepted and declined are emailed as well as notified in 
 - **After the commit, best effort.** When the transaction has committed and returned ok,
   `deps.defer` runs the sending with Next's `after()`, once the response is sent. The address and
   the setting are read at that moment. Messages go one at a time; a failure is logged (event,
-  user id, error name, never the address) and the next one still goes.
+  user id, error name, never the address) and the next one still goes. A send that has not
+  finished after 10 seconds (`SEND_TIMEOUT_MS`) counts as failed, so a provider that hangs cannot
+  hold up the rest. It is not cancelled, so it may still arrive.
 - **What can be lost.** If the process dies, is redeployed or reaches its time limit between the
   commit and the send, or if the provider fails, that email is never sent. There is no retry. The
   in-app notification is in the transaction, so the user still finds the answer in the app.
 - **Address.** `User.email`, as GitHub returned it at first sign-in. `emailVerified` is not
   checked: the GitHub sign-in never sets it, so checking would block every email. A null address,
-  or one that is not a single plain address, is skipped.
+  or one that is not a single plain address, is skipped. **It may be unverified:** when the GitHub
+  profile has no public email, Auth.js takes the primary entry from GitHub's `/user/emails` and
+  ignores its `verified` flag. So a user could make us email an address that is not theirs; the
+  unsubscribe link in it works for whoever receives it. Accepting only verified addresses means
+  replacing the provider's `userinfo.request` in `src/auth.ts`. That changes sign-in and cannot be
+  tested here without real GitHub, so it was left for when that is possible.
 - **Content.** Plain text only, so there is no HTML to escape. Control characters, line breaks
-  and text-direction marks are removed from the idea title and username, and both are cut. The
+  and invisible characters are removed from the idea title and username, and both are cut. The
   actor is shown by GitHub username, not display name, because a display name can hold any text,
   including a link. The requester's message is left out for the same reason. Links use `AUTH_URL`,
   never the request's Host header.
+- **The title is not trusted either.** It is free text, and the owner can change it while requests
+  are pending and then close the idea, which would put any link in an email from our domain to
+  every requester. Mail clients turn plain text into links. So when `looksLikeLink` finds
+  `://`, `www.`, an address, an IPv4 address or a word ending like a domain (`word.tld`), the email
+  says "your idea" or "an idea" and only the linked page shows the title. "Node.js", "v2.0.1" and
+  "e.g." are shown. "Socket.io" and "ASP.NET" are not, because those are real domains. Breaking the
+  link up instead was rejected: mail clients differ in what they still recognise.
 - **One switch.** `User.emailNotifications` (default true, migration
   `20261223192416_email_notifications`) covers all three emails. Three switches would be more
   settings than three rare emails need.
@@ -637,7 +651,8 @@ and can email about something that is then rolled back); awaiting the send in th
 waits for the provider); a random token stored per user (a column and a lookup, for nothing the
 signature does not give); unsubscribing on GET (scanners would do it).
 
-Known limits: no real provider has sent a message, so delivery, spam placement and the one-click
+Known limits: a title can still mislead in words alone, without a link ("Your account is locked").
+No real provider has sent a message, so delivery, spam placement and the one-click
 headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
 already sent. The stored address is not refreshed when it changes on GitHub. `/api/unsubscribe`
 has no rate limit of its own.
