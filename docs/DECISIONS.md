@@ -124,9 +124,8 @@ decline, edit and close for one team run one after another and each re-reads und
   tests/integration/teams-start-lock.test.ts (both queue orders behind a held lock, and 20
   concurrent start+accept iterations).
 - `updateIdea` / `closeIdea` (src/server/services/ideas.ts, `loadForOwnerChange`):
-  `SELECT id FROM "Team" WHERE "ideaId" = … FOR UPDATE` before checking owner, OPEN and
-  FORMING. Unlike `lockTeam`, this does not set `lock_timeout` and uses Prisma's default
-  transaction settings.
+  take the Team row lock before checking owner, OPEN and FORMING. Since D-028 this is the same
+  `lockTeam` helper, with the same lock timeout and transaction settings.
 Note: docs/notes/06-join.md still lists "closeIdea does not take the team lock" as a known
 residual; the code on main does take it, so that residual no longer applies.
 Rejected: start as a bare conditional update (the data was already safe because accept
@@ -418,6 +417,10 @@ serverless hosts may cut long responses earlier than 5 minutes (the browser reco
 A change to a member's profile (name, picture) does not change the version. Two changes
 inside the same 3 seconds give one refresh. Not measured under real load.
 
+Changed by D-029: a stream now ends after 50 seconds, the page reconnects by itself (not
+`EventSource`), and it polls when streams do not work.
+
+
 ## D-026 A missed weekend is refused on the server and moved by the owner (F-18)
 An idea is "missed" when it is OPEN, its team is still FORMING and its weekend is over
 (`isWeekendOver`, Monday 00:00 UTC, the same rule as everywhere else). `isMissed` in
@@ -447,6 +450,143 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-027 Unknown ids answer a real 404: the lookup runs before streaming starts
+Unknown team, demo, idea and profile ids showed the not-found page with HTTP 200. A
+`loading.tsx` is a `<Suspense>` boundary around everything below it. As soon as Next sends
+its fallback, the status is fixed at 200, and `notFound()` in the page comes too late
+(`node_modules/next/dist/docs/app/api-reference/file-conventions/loading.md`, "Status
+codes"). Each of these pages was below two boundaries or more: the root `loading.tsx`,
+those of `/ideas` and `/demos`, and usually its own.
+
+- **No boundary above the check.** The root, `/ideas` and `/demos` loading files moved, with
+  their page, into route groups: `(home)`, `ideas/(browse)`, `demos/(gallery)`. URLs did
+  not change. `/signin` and `/ideas/new` re-export the skeleton they had before.
+- **The check is a layout.** A `loading.tsx` does not wrap the `layout.tsx` next to it. So
+  `[id]/(found)/layout.tsx` looks the id up, calls `notFound()`, and only then does
+  `[id]/(found)/loading.tsx` stream. The group is needed because `notFound()` in a layout
+  renders the `not-found.tsx` of the segment above it, which is `[id]/not-found.tsx`.
+- **Small queries.** `teamExists`, `ideaExists` and `isPublicDemo` select only the id.
+  `isPublicDemo` uses the same filter as the gallery, so a demo that has not shipped
+  answers exactly like an unknown one. Profiles reuse `getPublicProfile` (one query per
+  request). The pages keep their own `notFound()` for a row deleted between the two reads.
+- **Malformed ids stop before the database.** `/teams/%00` reached PostgreSQL, which refuses a
+  NUL byte: the visitor got a 404, but the server logged a Prisma error each time.
+  `isPlausibleId` (`src/lib/record-id.ts`, 1–64 characters of `[A-Za-z0-9_-]`, the rule the
+  live route already had) now guards the checks and the page queries.
+- **`revalidatePath` with a type needs the group:** `revalidatePath("/ideas/[id]/(found)", "page")`.
+  A path without it does nothing and gives no error, so a unit test checks that each one exists.
+- **Editing an idea** has its own layout, which checks sign-in and ownership together. An
+  unknown idea and someone else's idea both answer 404, so the status tells nobody which
+  one it was. A signed-out visitor goes to sign-in for both.
+
+Rejected: removing the loading files (no skeleton for ids that exist); looking the id up in
+`src/proxy.ts` (the Next docs allow it, but it puts database access and the demo visibility
+rule in a second place, for every request); awaiting the lookup in the page with an inner
+`<Suspense>` (no skeleton to prefetch, so a click on a link waits for the page's first query).
+
+Known limits: one more primary-key query per page view, also when a link to such a page is
+prefetched. The first byte waits for it. The redirect from `/u/Octo` to `/u/octo` still
+happens in the page, after streaming starts, so it is done by the browser and not with a 308.
+
+New rule: do not add a `loading.tsx` at the root, in `ideas/`, `demos/`, `teams/` or `u/`,
+or directly in one of the `[id]` folders. `tests/e2e/not-found-status.spec.ts` fails if one
+comes back.
+
+## D-028 Every service that writes to a team or its idea uses the same lock timeout
+`closeIdea` locked the Team row with its own SQL and no `lock_timeout`, so behind a stuck
+transaction it waited until that transaction ended. It now goes through `lockTeam` with
+`TEAM_LOCK_TX_OPTIONS`, like accept and `startTeam`: after 5 seconds (`JOIN_TX.lockTimeoutMs`)
+it returns `CONFLICT` "Someone else is updating this team right now. Please try again.",
+nothing is changed, and the existing close form shows that message.
+
+- **Same gap, same fix.** `updateIdea` (it shares `loadForOwnerChange` with close),
+  `submitDemo` (its own `FOR UPDATE`) and `updateTeamSettings` (a bare `UPDATE "Team"`,
+  which waits for the same row lock) had no timeout either. All three now use the helper.
+  `rescheduleIdea`, `requestToJoin`, `declineRequest`, accept and start already did.
+- **Lock order** is Team row, then Idea, then child rows, in every service. `lockTeam` sets
+  the timeout for the whole transaction, so a wait on the Idea row ends the same way.
+- **One side effect.** Constraint errors and `JoinAbort` in these four services are now
+  translated by `translateOrThrow` too, instead of reaching the caller as a thrown error.
+
+Evidence: tests/integration/team-lock-timeout.test.ts holds the row from a second connection
+for longer than the timeout, then repeats the call once the row is free.
+
+Rejected: setting `lock_timeout` on the database role or the connection (one setting for
+everything, but migrations and the seed would get it too, and it is not visible in the
+code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
+save one indexed read).
+
+Known limits: inserts that point to a team (tasks, progress updates, participation
+confirmations, webhook events) take a key-share lock on the Team row through the foreign
+key. They also wait while the row is locked, and they have no lock timeout.
+
+## D-029 Live streams are capped per viewer, end after 50 seconds, and fall back to polling
+D-025 left two gaps: nothing limited how many streams one client opens, and a host that cuts
+long responses left the page reconnecting forever.
+
+- **Cap.** `LIVE_OPEN_STREAM_CAPS` in `src/config/live.ts`: 4 open streams per signed-in user
+  (over all teams), 20 per network address for signed-out viewers (the team page is public,
+  so they get the stream too). A browser opens at most 6 connections to one HTTP/1.1 host,
+  so 4 leaves room for normal requests; hidden tabs hold no stream. An address can be a whole
+  school or office, so its cap is higher. An IPv6 client can change its address inside its /64
+  network at will, so IPv6 is counted per /64. The user id comes from the encrypted session cookie
+  in the request (`src/server/live/viewer.ts`), without a database read: it picks a counter
+  and gives no access. The address is the last one in `X-Forwarded-For`, the one the nearest
+  proxy added. Addresses are kept only while a stream is open and are not logged.
+- **Over the cap: 429 with `Retry-After: 120`.** The page then polls and shows no error.
+  The slot is taken before the version query, so a client looping over its cap costs no
+  database work.
+- **No leaked slots.** The slot is freed by the stream's `release()`, which runs once for the
+  time limit, disconnect, cancel, a failed check, a missing team and a failed write. When the
+  first version answers 404 or 500 no stream starts and the handler frees the slot. A `HEAD`
+  request gets headers only and takes no slot. Once a stream has started, the
+  time limit frees its slot after 50 seconds at the latest.
+- **Lifetime.** The server ends a stream after 50 seconds (was 5 minutes), below the 60
+  seconds where many hosts and proxies cut. The route also exports `maxDuration = 60` for
+  hosts that read it.
+- **Polling answer.** `GET /api/teams/[id]/live/version` returns `{ "version": "…" }`. Both
+  routes use the same function for the access rule (the team exists; the page is public).
+  No team content, nothing writable. It is not capped.
+- **Client** (`LIVE_CLIENT_TIMING`). The page closes a broken stream itself, because
+  `EventSource` retries without backoff and never gives up. After a stream that lived 20
+  seconds or more it reconnects after 1 second. Failed streams (no answer, error answer, cut
+  before 20 seconds) wait 1, then 2 seconds; after the third in a row the page polls at once
+  and then every 10 seconds. A stream that delivers nothing for 10 seconds goes to polling
+  directly: a proxy is holding it back. A stream still open after 65 seconds is dead and is
+  replaced. While polling, a stream is tried every 2 minutes; polling stops only when that
+  stream delivers a version. A hidden tab has no stream, no polls and no timers; the time of
+  the next stream try is kept, and a stream that was healthy when the tab was hidden clears
+  the failure count.
+- **Spread.** Reconnects, polls and stream retries are each moved by up to 20 % either way, at
+  random. Without it a deploy, which cuts every stream at once, would leave all pages asking
+  in step from then on.
+- **Browsers.** A poll joins its timeout and the page's stop signal by hand, because
+  `AbortSignal.any` is newer than the oldest browsers Next.js supports (Chrome 111, Safari 16.4).
+- **Status line.** "Checking for updates every 10 seconds" only after a poll has succeeded;
+  "Reconnecting…" while polls fail; the browser console names the error once per outage.
+  After a stream that ended normally the line stays "Live" while the next one opens, for at
+  most 3 seconds or until that one fails; otherwise it would flicker every 50 seconds.
+
+**The cap is per server process.** The counter is a map in memory. With several instances, or
+on a serverless host, each one counts for itself: a user can hold up to 4 streams on each, and
+a restart sets the count to zero. It protects one process from one client; it is not a global
+limit. That would need a shared store.
+
+Rejected: closing the oldest stream instead of refusing the new one (the closed page
+reconnects and pushes out another, forever); a shared counter in Redis or a table (a new
+dependency or a write per stream, for a soft limit); polling only (news after 10 seconds
+instead of 3); one route with a `?mode=` switch (a cached or misread parameter would change the
+content type; two addresses are clearer).
+
+Known limits: without a proxy that sets `X-Forwarded-For`, Next.js keeps a value the client
+wrote. The signed-out cap can then be avoided, and a client can write someone else's address
+and use up that address's 20 slots on purpose; those visitors poll instead. If a proxy in front
+adds its own address last, many visitors share one key and poll sooner. An IPv6 client with more
+than a /64 (some providers give a /56) still gets one cap per /64. A change made after the page was
+rendered but before the first version arrived is not seen until the next change; when streams fail from
+the start that gap is about 3 seconds, or 10 when a proxy holds the stream back. Not tested
+on a real host that cuts connections.
 
 ## D-030 Rate limits: counters in PostgreSQL, a fixed window per key, the address from the proxy
 
