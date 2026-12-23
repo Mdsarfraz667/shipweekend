@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRequestEmail, isUsableAddress, singleLine, type RequestEmailInput } from "@/server/email/messages";
+import { buildRequestEmail, isUsableAddress, looksLikeLink, singleLine, type RequestEmailInput } from "@/server/email/messages";
 
 const ORIGIN = "https://shipweekend.example";
 const UNSUBSCRIBE_PAGE = `${ORIGIN}/unsubscribe?token=abc.def`;
@@ -58,10 +58,10 @@ describe("buildRequestEmail", () => {
 
   it("strips CR, LF and other control characters from user text, so no header or line can be injected", () => {
     const email = buildRequestEmail(
-      input({ ideaTitle: "Nice\r\nBcc: victim@example.test\u2028\u0000\u202Eidea", actorUsername: "ben\r\nX-Evil: 1" }),
+      input({ ideaTitle: "Nice\r\nBcc: victim\u2028\u0000\u202Eidea", actorUsername: "ben\r\nX-Evil: 1" }),
     );
     expect(email.subject).not.toMatch(/[\r\n\u2028\u0000\u202E]/);
-    expect(email.subject).toBe('ben X-Evil: 1 asked to join "Nice Bcc: victim@example.test idea"');
+    expect(email.subject).toBe('ben X-Evil: 1 asked to join "Nice Bcc: victim idea"');
     expect(email.text.split("\n").some((line) => line.startsWith("Bcc:") || line.startsWith("X-Evil:"))).toBe(false);
   });
 
@@ -83,7 +83,75 @@ describe("buildRequestEmail", () => {
   });
 });
 
+describe("a title that a mail client could turn into a link", () => {
+  it.each([
+    "Verify your account: https://shipweekend-login.example",
+    "Open ftp://files now",
+    "Go to www.evil today",
+    "Sign in at evil.com",
+    "Sign in at EVIL.COM/login?x=1",
+    "login.shipweekend.co.uk is the site",
+    "163.com mirror",
+    "evil.com.js",
+    "node.js.evil.com",
+    "Write to help@evil",
+    "help@evil.com",
+    "Visit 192.168.0.1 now",
+    "Visit \u0435vil.\u0440\u0444",
+    "Visit xn--e1awd7f.xn--p1ai",
+    "Full width \uFF45vil\uFF0Ecom",
+    "Ideographic evil\u3002com",
+    "Zero width evil.\u200Bcom",
+    "Soft hyphen ev\u00ADil.c\u00ADom",
+    "Joiner evil.\u200Dcom",
+    "Socket.io chat",
+    "Port it to ASP.NET",
+  ])("refuses %j", (title) => {
+    expect(looksLikeLink(title)).toBe(true);
+  });
+
+  it.each([
+    "Offline habit tracker",
+    "Next.js starter with Node.js 22",
+    "Three.js/WebGL garden",
+    "config.json linter",
+    "A .NET profiler",
+    "Release notes for v2.0.1",
+    "Python 3.12 playground",
+    "Tools, e.g. a timer",
+    "Dr. Strange fan wiki...",
+    "Wait...what? A quiz",
+    "Meet @ the park",
+    "Mention @ana in chat",
+    "Ratio 16:9 and/or 4:3",
+    "\u4F5C\u308B\u3002\u51FA\u3059",
+    "Family \u{1F468}\u200D\u{1F469}\u200D\u{1F467} planner",
+  ])("shows %j", (title) => {
+    expect(looksLikeLink(title)).toBe(false);
+    expect(buildRequestEmail(input({ ideaTitle: title })).subject).toContain(`"${title}"`);
+  });
+
+  it.each([
+    ["JOIN_REQUEST_RECEIVED", "ben-dev asked to join your idea"],
+    ["JOIN_REQUEST_ACCEPTED", "You are on the team for an idea you asked to join"],
+    ["JOIN_REQUEST_DECLINED", "Your request to join an idea was declined"],
+  ] as const)("%s uses neutral words in subject and body, and still links to our page", (type, subject) => {
+    const email = buildRequestEmail(input({ type, ideaTitle: "Verify your account: https://login.example", teamId: "team_9" }));
+    expect(email.subject).toBe(subject);
+    expect(email.text).not.toMatch(/Verify|login\.example/);
+    expect(email.text).toContain(type === "JOIN_REQUEST_ACCEPTED" ? `${ORIGIN}/teams/team_9` : `${ORIGIN}/ideas/idea_1`);
+  });
+});
+
 describe("singleLine", () => {
+  it.each(["\u061C", "\u200B", "\u2060", "\uFEFF", "\u00AD", "\u200E", "\u202E"])("removes invisible %j without a gap", (mark) => {
+    expect(singleLine(`multi${mark}player`, 50)).toBe("multiplayer");
+  });
+  it("keeps the joiners that emoji and some scripts need", () => {
+    const text = "\u{1F468}\u200D\u{1F469} \u0645\u06CC\u200C\u062E";
+    expect(singleLine(text, 50)).toBe(text);
+  });
+
   it("collapses whitespace and cuts on whole characters", () => {
     expect(singleLine("  a \t\n b ", 10)).toBe("a b");
     expect(singleLine("😀😀😀", 2)).toBe("😀…");
