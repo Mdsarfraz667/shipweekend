@@ -217,6 +217,21 @@ test("the owner's pages wrap words longer than a 320px screen", async ({ browser
   ]);
 });
 
+test("the owner's webhook steps fit a 320px screen, before and after the secret is shown (D-034)", async ({ browser, db }) => {
+  test.slow();
+  const w = await seedWorld(db);
+  const { context, page } = await signedInContext(browser, w.owner.username, "PASSED", "/demos");
+  try {
+    await page.setViewportSize(NARROW);
+    await measure(page, "owner", { path: `/teams/${w.started.teamId}`, shows: `/api/webhooks/github/${w.started.teamId}` });
+    await page.getByRole("button", { name: "Show webhook secret" }).click();
+    await expect(page.getByRole("textbox", { name: "Webhook secret" })).toHaveValue(/^[0-9a-f]{64}$/, SLOW);
+    await expectNoHorizontalScroll(page, "team page with the webhook secret shown");
+  } finally {
+    await context.close();
+  }
+});
+
 test("the pages of members, requesters and visitors wrap words longer than a 320px screen", async ({ browser, db }) => {
   test.slow();
   const w = await seedWorld(db);

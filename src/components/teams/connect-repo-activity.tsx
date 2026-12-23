@@ -25,7 +25,7 @@ export function ConnectRepoActivity({ teamId, hasRepoUrl, webhook }: ConnectRepo
           <li>On GitHub, open the repository&apos;s Settings → Webhooks → Add webhook.</li>
           <li>
             Payload URL (only for this team):{" "}
-            <code className="font-mono [overflow-wrap:anywhere]" data-testid="webhook-payload-url">
+            <code className="font-mono" data-testid="webhook-payload-url">
               {webhook.payloadUrl}
             </code>
           </li>
