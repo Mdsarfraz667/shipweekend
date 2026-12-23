@@ -173,9 +173,9 @@ conditions.
 ## 8. Turn on repo activity: the GitHub webhook secret (F-16)
 
 **Why.** The team page's "Repo activity" list is filled by GitHub webhook deliveries to
-`/api/webhooks/github`. Every delivery is checked against one secret,
-`GITHUB_WEBHOOK_SECRET`. Without it the route answers 503 and team owners see "Webhook
-secret is not configured on this server". It has never been tried with a real GitHub
+`/api/webhooks/github/<team id>`. Every delivery is checked against that team's own secret,
+which the app derives from `GITHUB_WEBHOOK_SECRET` (D-034). Without that variable the route
+answers 503 and team owners see "Webhook secret is not configured on this server". It has never been tried with a real GitHub
 delivery: every test uses mocked, signed payloads.
 
 **Steps.**
@@ -185,24 +185,32 @@ delivery: every test uses mocked, signed payloads.
    ```
 2. Open `.env` in an editor (not with `cat`) and add `GITHUB_WEBHOOK_SECRET="<that value>"`.
    For a deployment, set it in the hosting provider's environment settings instead, with
-   its own value. Restart the app.
+   its own value. Restart the app. Keep this value to yourself: every team's secret can be
+   calculated from it. If you ever gave an older value to an owner, generate a new one.
 3. The app must be reachable from the internet: GitHub cannot deliver to `localhost`. To
    try it locally you need a tunnel (for example `cloudflared tunnel --url
    http://localhost:3000` or `ngrok http 3000`) and `AUTH_URL` set to the tunnel's https
    URL, so the payload URL shown to owners is right.
 4. As (or together with) a team owner, on the team page's Links card save the repository
-   link, then read the "Connect repo activity" block for the payload URL.
+   link, then use the "Connect repo activity" block: it shows the team's payload URL, and
+   "Show webhook secret" shows the team's secret (to the owner only).
 5. On GitHub: the repository → Settings → Webhooks → Add webhook:
-   - Payload URL: `https://<your-domain>/api/webhooks/github` (as shown in the block)
+   - Payload URL: `https://<your-domain>/api/webhooks/github/<team id>` (copy it from the block)
    - Content type: `application/json`
-   - Secret: the value from step 1 (give it to the owner privately; the app never shows it)
+   - Secret: the team's secret from the block, **not** the value from step 1 (that one gets 401)
    - "Let me select individual events" → tick **Pushes** and **Pull requests** (untick the rest)
    - Active → Add webhook.
 
 **How to tell it worked.** GitHub sends a `ping` at once: in the webhook's "Recent
 Deliveries" tab it shows a 201 response, and the team page shows "<login> connected the
 repository webhook" under Repo activity. A push then shows "<login> pushed N commits to
-<branch>: “…”". A 401 means the secret differs; 202 means the repository link on the team
+<branch>: “…”". A 401 means the secret or the team id in
+the URL is wrong; 202 means the repository link on the team
 page does not match the repository, or the team has not started yet (forming teams get no
 activity); 503 means the server has no secret. When it works, record it in
 `docs/PROGRESS.md` (it is the first real delivery).
+
+**Changing the secret.** A new `GITHUB_WEBHOOK_SECRET` changes the secret of every team at once.
+Each owner must open the team page, show the new secret and paste it into the webhook on GitHub;
+until then their deliveries get 401. The secret of one team cannot be changed alone. Two teams with
+the same repository each add their own webhook.

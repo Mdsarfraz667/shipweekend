@@ -169,6 +169,12 @@ describe("redaction", () => {
     expect(written[0].line).not.toMatch(/plain looking words|another-plain-value|previous plain words/);
   });
 
+  it("hides a team's webhook secret by field name, and as name=value in text (D-034)", () => {
+    const webhookSecret = "0123456789abcdef".repeat(4);
+    createLogger("test").error(`webhookSecret=${webhookSecret}`, { webhookSecret, state: { data: { webhookSecret } } });
+    expect(written[0].line).not.toContain(webhookSecret);
+  });
+
   it("hides the database password on its own, as written and decoded", () => {
     vi.stubEnv("DATABASE_URL", "postgresql://app:swordfish%21s@db.internal/prod");
     createLogger("test").error("tried swordfish!s and swordfish%21s");

@@ -10,7 +10,8 @@ database: run the drill on your host before you rely on it.
 - **Not in the database, so back up separately**: the environment variables (`AUTH_SECRET`,
   the GitHub OAuth client and secret, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`). Keep them in
   a password manager or your host's secret store. If `AUTH_SECRET` is lost, set a new one:
-  everybody is signed out, nothing else is lost.
+  everybody is signed out, nothing else is lost. If `GITHUB_WEBHOOK_SECRET` is lost, set a new one:
+  every team's webhook secret changes, and each owner must copy the new one into GitHub (D-034).
 - **Nothing else exists.** The app stores no uploaded files (demo screenshots and avatars
   are links to other sites) and keeps no state on the server's disk. The code is in git.
 

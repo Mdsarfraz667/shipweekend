@@ -71,7 +71,7 @@ export default defineConfig({
       AUTH_URL: baseURL,
       AUTH_TRUST_HOST: "true",
       AUTH_SECRET: process.env.AUTH_SECRET ?? "e2e-only-placeholder-secret-not-for-production",
-      // Fake constant (F-16): mocked deliveries in tests/e2e/webhooks.spec.ts are signed with it.
+      // Fake constant (F-16): tests/e2e/webhooks.spec.ts derives each team's secret from it (D-034).
       GITHUB_WEBHOOK_SECRET: E2E_WEBHOOK_SECRET,
     },
   },
