@@ -146,10 +146,9 @@ test("a signed-in non-member sees no forms", async ({ page, db }) => {
 });
 
 test("an unknown team id shows not found", async ({ page }) => {
-  await page.goto("/teams/does-not-exist");
+  const response = await page.goto("/teams/does-not-exist");
+  expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "We could not find that team" })).toBeVisible();
-  // loading.tsx makes the response stream, so Next keeps status 200 and adds noindex
-  // (node_modules/next/dist/docs/app/api-reference/functions/not-found.md).
   await expect(page.locator('meta[name="robots"][content="noindex"]')).not.toHaveCount(0);
 });
 

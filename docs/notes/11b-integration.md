@@ -10,7 +10,7 @@ does to pending requests, and proves the whole product in one Playwright test.
 | Page | File | Renders |
 |---|---|---|
 | `/ideas/[id]` | `src/components/ideas/join-section.tsx` | re-exports `JoinSection({ ideaId })` from `src/components/join/join-section.tsx` (server-only), not from `@/components/join` (that index also exports client components). Owner → pending list with Accept / Decline and the decided ones; requester → form with only the open roles; own request → its status (Pending / Accepted / Declined, "cannot request again"); member → nothing; signed out → "Sign in to request"; closed / started / full → "Not taking requests" with the reason; stored gate FAILED → profile link. |
-| `/` | `src/components/home/open-ideas-slot.tsx` (+ `Suspense` with `OpenIdeasSkeleton` in `src/app/page.tsx`) | first 3 ideas of the unfiltered browse list (`listOpenIdeas(EMPTY_FILTERS)`: OPEN, weekend today or later, soonest first), "All open ideas" → `/ideas`, an empty state ("Post the first one") and an inline error state (logged on the server) |
+| `/` | `src/components/home/open-ideas-slot.tsx` (+ `Suspense` with `OpenIdeasSkeleton` in `src/app/(home)/page.tsx`) | first 3 ideas of the unfiltered browse list (`listOpenIdeas(EMPTY_FILTERS)`: OPEN, weekend today or later, soonest first), "All open ideas" → `/ideas`, an empty state ("Post the first one") and an inline error state (logged on the server) |
 | header | `src/components/layout/site-header.tsx`, `nav-link.tsx` | "Ideas" for everyone, "Post an idea" (`/ideas/new`) for signed-in users, before "Profile". `aria-current="page"` as before; `NavLink` takes `excludes` so "Ideas" is not also current on `/ideas/new`. |
 
 After an accept, `acceptRequestAction` revalidates `/ideas/<id>` and `/teams/<teamId>`;

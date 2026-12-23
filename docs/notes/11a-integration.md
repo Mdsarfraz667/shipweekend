@@ -30,7 +30,7 @@ order (one h1, no skipped levels) is asserted in `integration-team.spec.ts`.
 ## Decisions
 
 1. **The public profile looks up the user id in a separate, server-only helper**
-   (`src/app/u/[username]/profile-user-id.ts`), by the canonical username, after the
+   (`src/app/u/[username]/(found)/profile-user-id.ts`), by the canonical username, after the
    case redirect. The id is passed only to server components (`ShippedProjects`,
    `ReliabilityCard`), which render plain HTML.
    *Rejected:* adding `id` to `getPublicProfile` — that DTO is "what the page may

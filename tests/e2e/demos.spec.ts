@@ -146,9 +146,8 @@ test("a page beyond the end shows the empty state; a bad page value falls back t
 });
 
 test("an unknown demo id shows not found", async ({ page }) => {
-  // The HTTP status is 200 because /demos/loading.tsx starts streaming before notFound()
-  // runs; Next marks the page noindex instead.
-  await page.goto("/demos/does-not-exist");
+  const response = await page.goto("/demos/does-not-exist");
+  expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "We could not find that demo" })).toBeVisible();
   await expect(page.locator('meta[name="robots"][content*="noindex"]').first()).toBeAttached();
 });

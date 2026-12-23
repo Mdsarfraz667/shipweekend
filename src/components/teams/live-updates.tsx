@@ -2,20 +2,24 @@
 
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useState } from "react";
-import { LIVE_STREAM_LIMITS, LIVE_UPDATED_NOTICE_MS, teamLivePath } from "@/config/live";
-import { browserLiveSource, connectTeamLive, type LiveState, type PageVisibility } from "@/lib/team-live-client";
+import { LIVE_CLIENT_TIMING, LIVE_UPDATED_NOTICE_MS, teamLivePath, teamLiveVersionPath } from "@/config/live";
+import {
+  browserLivePoll,
+  browserLiveSource,
+  connectTeamLive,
+  type LiveState,
+  type PageVisibility,
+} from "@/lib/team-live-client";
 
 const STATE_LABEL: Record<LiveState, string> = {
   connecting: "Connecting…",
   live: "Live",
   reconnecting: "Reconnecting…",
+  polling: `Checking for updates every ${LIVE_CLIENT_TIMING.pollIntervalMs / 1000} seconds`,
   paused: "Paused while this tab is hidden",
 };
 
 const UPDATED_TEXT = "Updated just now";
-
-/** After the browser gives up on a stream, wait this many normal retry periods. */
-const CLOSED_RETRY_FACTOR = 10;
 
 const documentVisibility: PageVisibility = {
   isHidden: () => document.visibilityState === "hidden",
@@ -28,7 +32,8 @@ const documentVisibility: PageVisibility = {
 /**
  * F-17: keeps the team page up to date. Opens the live stream and calls router.refresh()
  * when the team's version changes, so the server renders the page again with all its
- * normal rules. The refresh keeps client state: focus, scroll and typed form text stay.
+ * normal rules. When a stream cannot stay open it polls instead (D-029). The refresh
+ * keeps client state: focus, scroll and typed form text stay.
  * Renders nothing until JavaScript runs, so the page without JavaScript is unchanged.
  * The page does not render this at all once the weekend is over.
  */
@@ -40,14 +45,17 @@ export function LiveUpdates({ teamId }: { teamId: string }) {
   useEffect(() => {
     const connection = connectTeamLive({
       url: teamLivePath(teamId),
+      pollUrl: teamLiveVersionPath(teamId),
       createSource: browserLiveSource,
+      poll: browserLivePoll,
       visibility: documentVisibility,
       onState: setState,
       onChange: () => {
         startTransition(() => router.refresh());
         setUpdatedAt(Date.now());
       },
-      closedRetryMs: LIVE_STREAM_LIMITS.retryMs * CLOSED_RETRY_FACTOR,
+      timing: LIVE_CLIENT_TIMING,
+      random: Math.random,
     });
     return connection.stop;
   }, [teamId, router]);

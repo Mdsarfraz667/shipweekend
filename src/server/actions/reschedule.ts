@@ -29,7 +29,7 @@ export async function rescheduleIdeaAction(
   const result = await reschedule(user.id, formData.get("ideaId"));
   if (!result.ok) {
     // The page may be stale (already moved in another tab): refresh it behind the message.
-    revalidatePath("/ideas/[id]", "page");
+    revalidatePath("/ideas/[id]/(found)", "page");
     revalidatePath("/dashboard");
     return { status: "error", message: result.error.message };
   }
