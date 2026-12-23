@@ -6,9 +6,10 @@ import { isWeekendOver } from "@/lib/dates";
 import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
-import { declinedRows, notify } from "@/server/services/notifications";
+import { declinedRows, notify, type NotificationRow } from "@/server/services/notifications";
 import { JoinAbort, lockTeam, MESSAGES, TEAM_LOCK_TX_OPTIONS, translateOrThrow, type LockedTeam } from "@/server/services/team-lock";
 
 export { translateJoinDbError } from "@/server/services/team-lock";
@@ -25,6 +26,7 @@ export { translateJoinDbError } from "@/server/services/team-lock";
  * acceptRequest/declineRequest take a row lock on the Team (SELECT … FOR UPDATE) so all
  * decisions for one team run one at a time.
  * Each event writes its notifications (F-13) in the same transaction via notify().
+ * The same rows are emailed after the commit by withRequestEmails() (D-033).
  */
 
 // ---------------------------------------------------------------------------
@@ -113,9 +115,11 @@ export async function requestToJoin(
   }
 
   try {
-    return await db.$transaction(
-      (tx) => createRequestUnderLock(tx, { teamId: team.id, ideaId, roleSlotId, actorId, message, now: deps.now() }),
-      TEAM_LOCK_TX_OPTIONS,
+    return await withRequestEmails(deps, (emails) =>
+      db.$transaction(
+        (tx) => createRequestUnderLock(tx, { teamId: team.id, ideaId, roleSlotId, actorId, message, now: deps.now(), emails }),
+        TEAM_LOCK_TX_OPTIONS,
+      ),
     );
   } catch (error) {
     return translateOrThrow(error);
@@ -129,9 +133,17 @@ export async function requestToJoin(
  */
 async function createRequestUnderLock(
   tx: Prisma.TransactionClient,
-  args: { teamId: string; ideaId: string; roleSlotId: string; actorId: string; message: string | null; now: Date },
+  args: {
+    teamId: string;
+    ideaId: string;
+    roleSlotId: string;
+    actorId: string;
+    message: string | null;
+    now: Date;
+    emails: RequestEmailQueue;
+  },
 ): Promise<Result<RequestToJoinData>> {
-  const { teamId, ideaId, roleSlotId, actorId, message, now } = args;
+  const { teamId, ideaId, roleSlotId, actorId, message, now, emails } = args;
   const team = await lockTeam(tx, teamId);
   if (!team) return err("NOT_FOUND", "That idea does not exist.");
   const idea = await tx.idea.findUnique({ where: { id: ideaId }, select: { status: true, ownerId: true, weekendDate: true } });
@@ -155,7 +167,9 @@ async function createRequestUnderLock(
     data: { ideaId, roleSlotId, userId: actorId, message, createdAt: now },
     select: { id: true },
   });
-  await notify(tx, [{ userId: idea.ownerId, type: "JOIN_REQUEST_RECEIVED", actorId, ideaId }], now);
+  const received: NotificationRow[] = [{ userId: idea.ownerId, type: "JOIN_REQUEST_RECEIVED", actorId, ideaId }];
+  await notify(tx, received, now);
+  emails.add(received);
   return ok({ requestId: created.id, ideaId });
 }
 
@@ -192,12 +206,13 @@ async function readRequestUnderLock(tx: Tx, requestId: string) {
 /**
  * Declines the pending requests matching `where` and tells each requester, in the caller's
  * transaction. Callers hold the Team row lock (requestToJoin takes it too), so the rows read
- * here are exactly the rows declined. Used by accept (competitors), closeIdea and startTeam.
+ * here are exactly the rows declined. The same requesters are queued for an email, sent after
+ * the commit. Used by accept (competitors), closeIdea and startTeam.
  */
 export async function declinePendingRequests(
   tx: Tx,
   where: Prisma.JoinRequestWhereInput,
-  context: { actorId: string; ideaId: string; now: Date },
+  context: { actorId: string; ideaId: string; now: Date; emails: RequestEmailQueue },
 ): Promise<number> {
   const pending = await tx.joinRequest.findMany({ where: { ...where, status: "PENDING" }, select: { id: true, userId: true } });
   if (pending.length === 0) return 0;
@@ -208,7 +223,9 @@ export async function declinePendingRequests(
   if (declined.count !== pending.length) {
     throw new JoinAbort({ code: "CONFLICT", message: MESSAGES.busy });
   }
-  await notify(tx, declinedRows(pending, context), context.now);
+  const rows = declinedRows(pending, context);
+  await notify(tx, rows, context.now);
+  context.emails.add(rows);
   return declined.count;
 }
 
@@ -243,7 +260,12 @@ export async function acceptRequest(
   if (!teamId) return err("NOT_FOUND", "This idea has no team.");
 
   try {
-    return await db.$transaction((tx) => acceptUnderLock(tx, { actorId, requestId: id, teamId, now: deps.now() }), TEAM_LOCK_TX_OPTIONS);
+    return await withRequestEmails(deps, (emails) =>
+      db.$transaction(
+        (tx) => acceptUnderLock(tx, { actorId, requestId: id, teamId, now: deps.now(), emails }),
+        TEAM_LOCK_TX_OPTIONS,
+      ),
+    );
   } catch (error) {
     return translateOrThrow(error);
   }
@@ -274,9 +296,9 @@ function acceptRefusal(
 
 async function acceptUnderLock(
   tx: Tx,
-  args: { actorId: string; requestId: string; teamId: string; now: Date },
+  args: { actorId: string; requestId: string; teamId: string; now: Date; emails: RequestEmailQueue },
 ): Promise<Result<AcceptRequestData>> {
-  const { actorId, requestId, teamId, now } = args;
+  const { actorId, requestId, teamId, now, emails } = args;
 
   const team = await lockTeam(tx, teamId);
   if (!team) return err("NOT_FOUND", "This idea has no team.");
@@ -323,13 +345,13 @@ async function acceptUnderLock(
       id: { not: requestId },
       ...(teamFull ? {} : { roleSlotId: request.roleSlotId }),
     },
-    { actorId, ideaId: request.ideaId, now },
+    { actorId, ideaId: request.ideaId, now, emails },
   );
-  await notify(
-    tx,
-    [{ userId: request.userId, type: "JOIN_REQUEST_ACCEPTED", actorId, ideaId: request.ideaId, teamId }],
-    now,
-  );
+  const accepted: NotificationRow[] = [
+    { userId: request.userId, type: "JOIN_REQUEST_ACCEPTED", actorId, ideaId: request.ideaId, teamId },
+  ];
+  await notify(tx, accepted, now);
+  emails.add(accepted);
 
   return ok({
     requestId,
@@ -358,26 +380,38 @@ export async function declineRequest(
   if (found.idea.ownerId !== actorId) return err("FORBIDDEN", "Only the idea owner can decline requests.");
   const teamId = found.idea.team?.id;
   if (!teamId) return err("NOT_FOUND", "This idea has no team.");
-  const now = deps.now();
 
   try {
-    return await db.$transaction(async (tx): Promise<Result<DeclineRequestData>> => {
-      const team = await lockTeam(tx, teamId);
-      if (!team) return err("NOT_FOUND", "This idea has no team.");
-      const request = await readRequestUnderLock(tx, id);
-      if (!request) return err("NOT_FOUND", "That request does not exist.");
-      if (request.idea.ownerId !== actorId) return err("FORBIDDEN", "Only the idea owner can decline requests.");
-      if (request.status !== "PENDING") return err("CONFLICT", "This request has already been decided.");
-
-      const marked = await tx.joinRequest.updateMany({
-        where: { id, status: "PENDING" },
-        data: { status: "DECLINED", decidedAt: now },
-      });
-      if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
-      await notify(tx, declinedRows([request], { actorId, ideaId: request.ideaId }), now);
-      return ok({ requestId: id, ideaId: request.ideaId });
-    }, TEAM_LOCK_TX_OPTIONS);
+    return await withRequestEmails(deps, (emails) =>
+      db.$transaction(
+        (tx) => declineUnderLock(tx, { actorId, requestId: id, teamId, now: deps.now(), emails }),
+        TEAM_LOCK_TX_OPTIONS,
+      ),
+    );
   } catch (error) {
     return translateOrThrow(error);
   }
+}
+
+async function declineUnderLock(
+  tx: Tx,
+  args: { actorId: string; requestId: string; teamId: string; now: Date; emails: RequestEmailQueue },
+): Promise<Result<DeclineRequestData>> {
+  const { actorId, requestId, teamId, now, emails } = args;
+  const team = await lockTeam(tx, teamId);
+  if (!team) return err("NOT_FOUND", "This idea has no team.");
+  const request = await readRequestUnderLock(tx, requestId);
+  if (!request) return err("NOT_FOUND", "That request does not exist.");
+  if (request.idea.ownerId !== actorId) return err("FORBIDDEN", "Only the idea owner can decline requests.");
+  if (request.status !== "PENDING") return err("CONFLICT", "This request has already been decided.");
+
+  const marked = await tx.joinRequest.updateMany({
+    where: { id: requestId, status: "PENDING" },
+    data: { status: "DECLINED", decidedAt: now },
+  });
+  if (marked.count !== 1) throw new JoinAbort({ code: "CONFLICT", message: "This request has already been decided." });
+  const declined = declinedRows([request], { actorId, ideaId: request.ideaId });
+  await notify(tx, declined, now);
+  emails.add(declined);
+  return ok({ requestId, ideaId: request.ideaId });
 }

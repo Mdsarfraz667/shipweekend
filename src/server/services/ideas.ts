@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ideaInputSchema, type ParsedIdeaInput, type RoleInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { withRequestEmails } from "@/server/email/request-emails";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
@@ -172,11 +173,13 @@ export async function updateIdea(
 export async function closeIdea(actorId: string, rawIdeaId: unknown, deps: Deps): Promise<Result<{ id: string }>> {
   const ideaId = parseIdeaId(rawIdeaId);
   if (!ideaId) return err("NOT_FOUND", IDEA_NOT_FOUND);
-  return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
-    const loaded = await loadForOwnerChange(tx, actorId, ideaId);
-    if (!loaded.ok) return loaded;
-    await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
-    await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now() });
-    return ok({ id: ideaId });
-  });
+  return withRequestEmails(deps, (emails) =>
+    db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
+      const loaded = await loadForOwnerChange(tx, actorId, ideaId);
+      if (!loaded.ok) return loaded;
+      await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
+      await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now(), emails });
+      return ok({ id: ideaId });
+    }),
+  );
 }

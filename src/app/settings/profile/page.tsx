@@ -4,18 +4,20 @@ import { redirect } from "next/navigation";
 import { toFormValues } from "@/components/profile/form-values";
 import { GateSlot } from "@/components/profile/gate-slot";
 import { ProfileForm } from "@/components/profile/profile-form";
+import { EmailPreferenceForm } from "@/components/settings/email-preference-form";
 import { Card } from "@/components/ui";
 import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
 import { getGateView } from "@/server/gate/check";
-import { getEditableProfile } from "@/server/queries/profile";
+import { getEditableProfile, getEmailSettings } from "@/server/queries/profile";
 
 export const metadata: Metadata = { title: "Profile settings" };
 
 export default async function ProfileSettingsPage() {
   const user = await requireUser("/settings/profile");
   const profile = await getEditableProfile(user.id);
-  if (!profile) redirect("/signin");
+  const emailSettings = await getEmailSettings(user.id);
+  if (!profile || !emailSettings) redirect("/signin");
 
   const isComplete = profile.profileCompletedAt !== null;
   // Users the gate refuses are sent here to see their numbers, so put the panel first for them.
@@ -36,6 +38,21 @@ export default async function ProfileSettingsPage() {
           intent="settings"
           submitLabel="Save profile"
         />
+      </Card>
+    </section>
+  );
+  const emailSection = (
+    <section key="email-settings" aria-labelledby="email-settings-heading">
+      <Card className="space-y-4">
+        <h2 id="email-settings-heading" className="text-xl">
+          Emails
+        </h2>
+        <p className="text-ink-muted [overflow-wrap:anywhere]">
+          {emailSettings.email
+            ? `Emails go to ${emailSettings.email}, the address from your GitHub account.`
+            : "We have no email address from your GitHub account, so no emails are sent."}
+        </p>
+        <EmailPreferenceForm enabled={emailSettings.emailNotifications} />
       </Card>
     </section>
   );
@@ -65,7 +82,7 @@ export default async function ProfileSettingsPage() {
         Keyed siblings in one array: when a re-check passes and the panel moves below the
         form, React moves it instead of remounting it, so the re-check message survives.
       */}
-      {gateFirst ? [gatePanel, profileSection] : [profileSection, gatePanel]}
+      {gateFirst ? [gatePanel, profileSection, emailSection] : [profileSection, gatePanel, emailSection]}
     </div>
   );
 }

@@ -33,6 +33,11 @@ export function githubWebhookSecret(env: EnvLike = process.env): string | null {
   return value;
 }
 
+/** Auth.js's own secret, also the source of the unsubscribe-link key (D-033). Never log or render it. */
+export function authSecret(env: EnvLike = process.env): string | null {
+  return env.AUTH_SECRET || null;
+}
+
 /**
  * The app's public origin (scheme + host + port) from AUTH_URL, the same value Auth.js
  * uses for its callbacks. Null when unset or not an http(s) URL.
