@@ -3,11 +3,17 @@
  * typed shape. Never throws: an invalid value is dropped (or page falls back to 1).
  */
 import { z } from "zod";
-import { FILTER_VALUE_MAX, IDEA_LIMITS, IDEAS_MAX_PAGE } from "@/config/ideas";
+import { FILTER_VALUE_MAX, IDEA_LIMITS, IDEAS_MAX_PAGE, SEARCH_MAX_LENGTH, SEARCH_MAX_WORDS } from "@/config/ideas";
 import { parseIsoDate } from "@/lib/dates";
 import { STACK_TAG_PATTERN } from "@/lib/ideas-schema";
 
 export type IdeaFilters = {
+  /**
+   * Free-text search (F-15): whitespace collapsed, at most SEARCH_MAX_LENGTH characters
+   * and SEARCH_MAX_WORDS words (single spaces between them). Every word must match the
+   * title, the problem or a stack tag. Kept as typed: `%`, `_` and `\` are plain text.
+   */
+  q: string | null;
   /** Lower-cased stack tag, exact match. */
   skill: string | null;
   /** Role name fragment, case-insensitive "contains" on open slots. */
@@ -21,7 +27,7 @@ export type IdeaFilters = {
 
 export type RawSearchParams = Record<string, string | string[] | undefined>;
 
-export const EMPTY_FILTERS: IdeaFilters = { skill: null, role: null, from: null, to: null, page: 1 };
+export const EMPTY_FILTERS: IdeaFilters = { q: null, skill: null, role: null, from: null, to: null, page: 1 };
 
 /** First value of a repeated param, trimmed; null when missing, empty or absurdly long. */
 const rawValue = z
@@ -33,6 +39,26 @@ const rawValue = z
     return trimmed === "" || trimmed.length > FILTER_VALUE_MAX ? null : trimmed;
   })
   .catch(null);
+
+/**
+ * Search text: unlike the other filters, an over-long value is cut, not dropped, and
+ * extra words are ignored, so a pasted sentence still searches for its first words.
+ */
+const searchSchema = z
+  .union([z.string(), z.array(z.string())])
+  .optional()
+  .transform((value) => (Array.isArray(value) ? value[0] : value) ?? "")
+  .transform((value) => {
+    const words = value.replace(/\s+/g, " ").trim().slice(0, SEARCH_MAX_LENGTH).trim().split(" ");
+    const kept = words.filter(Boolean).slice(0, SEARCH_MAX_WORDS).join(" ");
+    return kept === "" ? null : kept;
+  })
+  .catch(null);
+
+/** The words of a parsed search, in order; [] when there is no search. */
+export function searchWords(q: string | null): string[] {
+  return q ? q.split(" ").filter(Boolean) : [];
+}
 
 const skillSchema = rawValue.transform((value) => {
   const tag = value?.toLowerCase().replace(/\s+/g, " ") ?? null;
@@ -57,6 +83,7 @@ export function parseIdeaFilters(params: RawSearchParams): IdeaFilters {
   // An inverted range is almost always a slip: swap instead of showing nothing.
   const [lo, hi] = from && to && from > to ? [to, from] : [from, to];
   return {
+    q: searchSchema.parse(params.q),
     skill: skillSchema.parse(params.skill),
     role: roleSchema.parse(params.role),
     from: lo,
@@ -65,13 +92,20 @@ export function parseIdeaFilters(params: RawSearchParams): IdeaFilters {
   };
 }
 
+/** Any filter or search is set (page alone is not a filter). */
 export function hasActiveFilters(filters: IdeaFilters): boolean {
+  return Boolean(filters.q) || hasNonSearchFilters(filters);
+}
+
+/** A skill, role or date filter is set (the search text does not count). */
+export function hasNonSearchFilters(filters: IdeaFilters): boolean {
   return Boolean(filters.skill || filters.role || filters.from || filters.to);
 }
 
-/** Query string ("" or "?skill=…") for the filters and a page; page 1 is omitted. */
+/** Query string ("" or "?q=…&skill=…") for the search, the filters and a page; page 1 is omitted. */
 export function ideasHref(filters: IdeaFilters, page = 1): string {
   const entries: Array<[string, string]> = [];
+  if (filters.q) entries.push(["q", filters.q]);
   if (filters.skill) entries.push(["skill", filters.skill]);
   if (filters.role) entries.push(["role", filters.role]);
   if (filters.from) entries.push(["from", filters.from]);

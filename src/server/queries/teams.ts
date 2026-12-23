@@ -1,6 +1,7 @@
 import "server-only";
 import { TEAM_LIMITS } from "@/config/teams";
 import type { TeamStatus } from "@/generated/prisma/client";
+import { demoDeadlineSentence, weekendCountdown, type WeekendCountdown } from "@/lib/countdown";
 import { isWeekendOver } from "@/lib/dates";
 import { teamDisplayStatus, type TeamDisplayStatus } from "@/lib/team-phase";
 import { db } from "@/server/db";
@@ -49,6 +50,10 @@ export type TeamPage = {
     memberCount: number;
     startedAt: Date | null;
     shippedAt: Date | null;
+    /** Where the weekend is in plain words (F-15), from the same clock as `weekendOver`. */
+    countdown: WeekendCountdown;
+    /** "Demo due in …" for a STARTED team with no demo while the weekend is open; otherwise null. */
+    demoDue: string | null;
   };
   idea: { id: string; title: string; stack: string[]; weekendDate: Date };
   members: TeamPageMember[];
@@ -109,7 +114,9 @@ export async function getTeamPage(
     roleName: m.roleSlot?.name ?? null,
   }));
   const viewerMember = viewerId ? members.find((m) => m.id === viewerId) : undefined;
-  const weekendOver = isWeekendOver(team.idea.weekendDate, deps.now());
+  const now = deps.now();
+  const weekendOver = isWeekendOver(team.idea.weekendDate, now);
+  const demoDue = team.status === "STARTED" && team.demo === null ? demoDeadlineSentence(team.idea.weekendDate, now) : null;
 
   return {
     team: {
@@ -123,6 +130,8 @@ export async function getTeamPage(
       memberCount: team.memberCount,
       startedAt: team.startedAt,
       shippedAt: team.shippedAt,
+      countdown: weekendCountdown(team.idea.weekendDate, now),
+      demoDue,
     },
     idea: team.idea,
     members,

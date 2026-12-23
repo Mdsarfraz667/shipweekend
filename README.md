@@ -21,6 +21,13 @@ idea is closed or the team starts without you), your team starting, and a teamma
 submitting the demo. Each links to the idea or team page; you mark them read one by one or
 all at once. In-app only: no email, no polling.
 
+On `/ideas`, a Search field finds ideas by words in the title, the problem text or the
+stack tags (every word must match, case-insensitive); it is kept in the URL as `q` and
+combines with the skill, role and date filters and with pagination. Idea cards, the idea
+page and the team page say where the weekend is in plain words ("Starts in 3 days",
+"Weekend in progress: 1 day 5 hours left", "Ended 2 days ago"), and a started team without
+a demo sees how long is left to submit it. All of it is computed on the server in UTC.
+
 Stack: Next.js 16.5 (App Router, server actions), React 19, TypeScript (strict),
 PostgreSQL 16, Prisma 7 with the `pg` driver adapter, Auth.js v5 (GitHub OAuth plus a
 local-only test sign-in), Zod, Tailwind CSS 4, Vitest, Playwright, pnpm.
@@ -261,7 +268,7 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | Tests and the database | Integration tests against a real PostgreSQL per checkout, emptied before each test; no database mocks | Mocking Prisma; SQLite | The rules that matter (row locks, unique/CHECK constraints, cascades, SQLSTATE translation) only exist in PostgreSQL. A mock would pass a broken race fix. Cost: tests need a local PostgreSQL and run file by file. |
 | ORM | Prisma 7.10 with `@prisma/adapter-pg` | Prisma 6 (older major); Prisma 8 RC | Newest stable release. The adapter uses a normal `pg.Pool`, and SQLSTATE codes are available on errors for the conflict translation. Cost: the client is ESM-only and generated into `src/generated`, so Playwright uses plain `pg` for test data. (D-003) |
 | Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |
-| Browse filters | Filters and page number in the URL, plain GET form (`next/form`), offset pagination | Client state + fetch; cursor pagination | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway. |
+| Browse filters | Search text (`q`), filters (`skill`, `role`, `from`, `to`) and page number in the URL, plain GET form (`next/form`), offset pagination; `q` is `ILIKE` with escaped wildcards on title and problem plus an exact match on the lower-cased stack tags, inside the same `where` as the filters | Client state + fetch; cursor pagination; full-text `tsvector` + GIN or a trigram index for `q` (needs a migration) | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway; list, count and pages share one `where`, so they cannot disagree. (D-023) |
 | Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) Notifications (F-13) later added the second migration (D-021). |
 | Notifications | `Notification` row inserted by `notify(tx, rows)` inside the event's transaction; sentence built at read time; count read on page load | After-commit writes or an outbox + worker; storing rendered text; polling/websockets; email | A notification exists exactly when its event committed, with no worker or retry. Text never goes stale and copies no user text. Cost: the bell only updates on navigation. (D-021) |
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |

@@ -37,7 +37,7 @@ async function ownerWithIdea(roles = ["Frontend", "Backend"]) {
   return { owner, ...created };
 }
 
-const filters: IdeaFilters = { skill: null, role: null, from: null, to: null, page: 1 };
+const filters: IdeaFilters = { q: null, skill: null, role: null, from: null, to: null, page: 1 };
 
 /** Fails when any private value appears anywhere in the serialized result. */
 function expectNoPrivateData(result: unknown, privateValues: string[]) {
