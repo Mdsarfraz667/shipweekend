@@ -196,6 +196,7 @@ is correct at page load and cannot disagree with the server's rules.
 
 **Outcome.** Built: `q` search (ILIKE on title/problem, lower-cased tag match, words ANDed) inside `browseWhere`,
 and `src/lib/countdown.ts` sentences on cards, idea page and team page plus "Demo due in …"; no schema change (D-023).
+Merged as 5bc05c5, tagged `v1.4-search-countdown`. No schema change.
 
 ## F-16 GitHub webhook: repo activity on the team page (tag `v1.5-webhooks`)
 

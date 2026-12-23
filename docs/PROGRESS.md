@@ -43,6 +43,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 12 | Explainable teammate matching (F-12) | **merged**, tagged `v1.1-matching` | feat/12-matching | 3d8b14e |
 | 13 | In-app notifications (F-13) | **merged**, tagged `v1.2-notifications` | feat/13-notifications | db67e63 |
 | 14 | Owner dashboard (F-14) | **merged**, tagged `v1.3-dashboard` | feat/14-dashboard | 11fd0af |
+| 15 | Idea search + weekend countdown (F-15) | **merged**, tagged `v1.4-search-countdown` | feat/15-search-countdown | 5bc05c5 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -360,6 +361,26 @@ are unmerged, and continue from there without redoing merged work.
   Re-run of the whole suite on main: 57 files / 706 tests passed. A load timeout in
   test setup, not a product fault, but it is a weakness of that test under load.
   From here on: one subagent or one verification run at a time.
+
+- 2026-12-23 05:50 — F-15 idea search and weekend countdown merged (5bc05c5), tagged
+  `v1.4-search-countdown`. `q` on `/ideas` (title and problem by escaped ILIKE, stack
+  by exact lower-cased tag, words ANDed) inside the same `browseWhere` as the browse
+  rule, so started, full and closed ideas never match. Countdown sentences from a pure
+  function of the weekend date and the server clock on cards, idea page and team page,
+  plus "Demo due in …" for a started team. No schema change. Existing tests: two
+  fixtures gained the new `q` field; no assertion weakened.
+  Differences from the spec, accepted: "Starts today" never occurs (the weekend starts
+  at Saturday 00:00 UTC; the last hour reads "Starts in less than an hour"); a stack
+  tag matches only as a whole tag, so "next" finds "next.js" only through title or
+  problem text.
+  Branch with main merged in: lint 0, type-check 0, vitest 59 files / 767 tests, build 0.
+  Playwright first run: **206 passed / 3 failed / 4 skipped**: three phone tests in
+  `gate.spec.ts` and `ideas.spec.ts` (files this branch did not touch) timed out within
+  the same ten seconds while the load average was 41. Second run with the machine
+  quiet: 209 passed / 4 skipped. Treated as a load stall; if these tests fail again on
+  a quiet machine they need a real fix. Main after the merge has the same code as the
+  checked branch; the next full run on main (with the race loop) happens with the
+  webhook merge.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
