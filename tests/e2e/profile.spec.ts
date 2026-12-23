@@ -1,6 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { signInAs, signOut, uniqueUsername } from "./helpers";
+import { expectNoHorizontalScroll, expectNoSeriousAxeViolations, signInAs, signOut, uniqueUsername } from "./helpers";
 
 /** Signs in from a plain /signin (no callbackUrl), which routes new users through onboarding. */
 async function signInNewUser(page: Page, username: string): Promise<void> {
@@ -22,17 +21,6 @@ async function completeOnboarding(page: Page, bio: string): Promise<void> {
 
 /** Navigations after a form submit can wait on a first-time dev-server compile. */
 const NAVIGATION_TIMEOUT = { timeout: 30_000 };
-
-async function expectNoSeriousAxeViolations(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-}
-
-async function expectNoHorizontalScroll(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
-}
 
 test("new user: onboarding errors, completion, public profile, settings edit, signed-out view", async ({ page }) => {
   const username = uniqueUsername("prof");

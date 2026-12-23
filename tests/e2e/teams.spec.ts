@@ -1,10 +1,8 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
 import { nextSaturday, toIsoDate } from "../../src/lib/dates";
 import { expect, test, type Pool } from "./db";
-import { signInAs, uniqueUsername } from "./helpers";
+import { expectNoHorizontalScroll, expectNoSeriousAxeViolations, signInAs, uniqueUsername } from "./helpers";
 
 async function upsertUser(pool: Pool, username: string): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
@@ -58,17 +56,6 @@ async function createTeam(
 
 /** Server actions re-render the page; give them time when the machine is busy. */
 const ACTION_TIMEOUT = { timeout: 30_000 };
-
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-}
-
-async function expectNoHorizontalScroll(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
-}
 
 test("owner sets the goal, starts the team, adds and finishes a task, posts an update", async ({ page, db }) => {
   test.slow();

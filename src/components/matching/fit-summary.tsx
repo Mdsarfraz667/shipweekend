@@ -17,7 +17,7 @@ export type FitSummaryProps = {
  */
 export function FitSummary({ fit, as: Headline = "p", testId = "fit-summary" }: FitSummaryProps) {
   return (
-    <div className="space-y-1.5 [overflow-wrap:anywhere]" data-testid={testId}>
+    <div className="space-y-1.5" data-testid={testId}>
       <Headline className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-semibold">
         <Badge tone={LABEL_TONE[fit.label]}>{fit.labelText}</Badge>{" "}
         <span>for {fit.role}</span>

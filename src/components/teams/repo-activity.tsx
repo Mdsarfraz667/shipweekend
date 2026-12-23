@@ -43,7 +43,7 @@ export function RepoActivitySection({ events, isOwner }: RepoActivitySectionProp
         <ul className="space-y-2" aria-labelledby="repo-activity-heading" data-testid="repo-activity">
           {events.map((event) => (
             <li key={event.id} className="rounded-md border border-line bg-surface p-3">
-              <p className="break-words">{describeRepoEvent(event)}</p>
+              <p>{describeRepoEvent(event)}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <time dateTime={event.occurredAt.toISOString()} className="font-mono text-ink-muted">
                   {formatTimestamp(event.occurredAt)}

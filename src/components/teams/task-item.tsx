@@ -38,7 +38,7 @@ export function TaskItem({ teamId, task, members }: TaskItemProps) {
             onChange={(event) => event.currentTarget.form?.requestSubmit()}
             className="h-5 w-5 shrink-0 accent-accent"
           />
-          <label htmlFor={checkboxId} className={cn("break-words", task.done && "text-ink-muted line-through")}>
+          <label htmlFor={checkboxId} className={cn(task.done && "text-ink-muted line-through")}>
             {task.title}
           </label>
         </div>

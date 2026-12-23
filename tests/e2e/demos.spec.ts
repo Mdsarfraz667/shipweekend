@@ -1,9 +1,7 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
 import { expect, test, type Pool } from "./db";
-import { uniqueUsername } from "./helpers";
+import { expectNoHorizontalScroll, expectNoSeriousAxeViolations, uniqueUsername } from "./helpers";
 
 /** `next dev` compiles a route on its first request; under load that can take most of a test's budget. */
 const COMPILE_TIMEOUT = 120_000;
@@ -71,16 +69,6 @@ async function seedShippedDemo(
     client.release();
   }
   return { demoId, teamId, title, owner, member };
-}
-
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-}
-
-async function horizontalOverflow(page: Page): Promise<number> {
-  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
 
 test("the gallery lists a shipped demo and opens its detail page", async ({ page, db }) => {
@@ -170,9 +158,9 @@ test("no horizontal scroll at phone width", async ({ page, db }) => {
 
   await page.goto("/demos");
   await expect(page.getByTestId("demo-card").first()).toBeVisible();
-  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+  await expectNoHorizontalScroll(page);
 
   await page.goto(`/demos/${seeded.demoId}`);
   await expect(page.getByRole("heading", { level: 1, name: seeded.title })).toBeVisible();
-  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+  await expectNoHorizontalScroll(page);
 });

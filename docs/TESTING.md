@@ -50,3 +50,23 @@ Run `pnpm build:e2e` again after changing app code: `next start` does not rebuil
   `createDemo` (see `tests/factories.ts`). No database mocking.
 - `server-only` is stubbed in Vitest, so server modules import fine.
 - E2E sign-in: `signInAs(page, username, gate)` from `tests/e2e/helpers.ts`.
+
+## Accessibility scans and overflow checks
+
+- Scan only through `expectNoSeriousAxeViolations` / `expectNoAxeViolations` in
+  `tests/e2e/helpers.ts`. They wait for a non-empty document title first. Next.js streams
+  `<title>` apart from the page and mounts a new one on every navigation and refresh, so
+  under `next dev` the document can have no title for about 0.3 s (up to 2 s on a loaded
+  machine) after the content is visible or after a server action. A page that never gets a
+  title still fails, and the `document-title` rule stays on.
+- In a production build the title came before the page content, before the `load` event and
+  before the route announcer spoke, also with 150 ms added to every database round trip.
+  So `htmlLimitedBots` (which blocks the response until the title is known) is not set.
+- `expectNoHorizontalScroll` measures once, on purpose: an overflow is a layout bug, not a
+  timing problem. It compares with the layout width, because `window.innerWidth` grows with
+  the overflow in the `phone` project and hides part of it.
+- User-written text can be one word as long as its limit allows. `main` in `globals.css` sets
+  `overflow-wrap: anywhere` for everything inside it; do not add `break-words` there, it is
+  weaker (flex items cannot shrink below the word). `long-words.spec.ts` fills every text
+  field with such words and measures each page that shows them at 320px. Text widths depend
+  on the machine's fonts, so it uses words that are too long in any font.

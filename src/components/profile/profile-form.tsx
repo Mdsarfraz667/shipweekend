@@ -125,7 +125,7 @@ export function ProfileForm({ initialValues, timeZones, intent, next, submitLabe
         {/* Two columns on phones (down to 320px), three from sm; each row stays a 44px target. */}
         <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-3 sm:gap-x-4">
           {SKILLS.map((skill) => (
-            <label key={skill} htmlFor={`skill-${skill}`} className="flex min-h-11 min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+            <label key={skill} htmlFor={`skill-${skill}`} className="flex min-h-11 min-w-0 items-center gap-2">
               <input
                 id={`skill-${skill}`}
                 type="checkbox"
