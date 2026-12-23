@@ -1,11 +1,13 @@
 import "server-only";
 import { z } from "zod";
 import { DEMO_LIMITS, isAllowedDemoUrl } from "@/config/demos";
+import type { Prisma } from "@/generated/prisma/client";
 import { weekendEnd } from "@/lib/dates";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { notify } from "@/server/services/notifications";
+import { lockTeam, TEAM_LOCK_TX_OPTIONS, translateOrThrow } from "@/server/services/team-lock";
 
 const URL_ERROR = `Enter a full https:// link (at most ${DEMO_LIMITS.urlMaxLength} characters).`;
 
@@ -78,7 +80,8 @@ const EDITABILITY_ERRORS = {
  * The first submit marks the team SHIPPED and sets shippedAt in the same
  * transaction; later edits keep the original shippedAt and submitter.
  * The team row is locked (FOR UPDATE) so two members submitting at the same
- * moment are serialised instead of racing on the unique teamId.
+ * moment are serialised instead of racing on the unique teamId. A lock wait that
+ * times out returns CONFLICT "try again" (D-028).
  */
 export async function submitDemo(
   actorId: string,
@@ -87,58 +90,72 @@ export async function submitDemo(
 ): Promise<Result<{ demoId: string }>> {
   const parsed = demoInputSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
-  const { teamId, liveUrl, repoUrl, description, screenshotUrl } = parsed.data;
-  const now = deps.now();
+  const { teamId, screenshotUrl, ...links } = parsed.data;
+  const fields = { ...links, screenshotUrl: screenshotUrl ?? null };
 
-  return db.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
-    if (locked.length === 0) return err<{ demoId: string }>("NOT_FOUND", "That team does not exist.");
+  try {
+    return await db.$transaction(
+      (tx) => submitUnderLock(tx, { actorId, teamId, fields, now: deps.now() }),
+      TEAM_LOCK_TX_OPTIONS,
+    );
+  } catch (error) {
+    return translateOrThrow(error);
+  }
+}
 
-    const team = await tx.team.findUniqueOrThrow({
-      where: { id: teamId },
-      select: {
-        status: true,
-        ideaId: true,
-        idea: { select: { weekendDate: true } },
-        members: { where: { userId: actorId }, select: { id: true } },
-      },
-    });
+type DemoFields = { liveUrl: string; repoUrl: string; description: string; screenshotUrl: string | null };
 
-    const editability = demoEditability({
-      isMember: team.members.length > 0,
-      status: team.status,
-      weekendDate: team.idea.weekendDate,
-      now,
-    });
-    if (editability !== "edit") {
-      const { code, message } = EDITABILITY_ERRORS[editability];
-      return err<{ demoId: string }>(code, message);
-    }
+async function submitUnderLock(
+  tx: Prisma.TransactionClient,
+  args: { actorId: string; teamId: string; fields: DemoFields; now: Date },
+): Promise<Result<{ demoId: string }>> {
+  const { actorId, teamId, fields, now } = args;
+  if (!(await lockTeam(tx, teamId))) return err("NOT_FOUND", "That team does not exist.");
 
-    const fields = { liveUrl, repoUrl, description, screenshotUrl: screenshotUrl ?? null };
-    const demo = await tx.demo.upsert({
-      where: { teamId },
-      create: { teamId, submittedById: actorId, ...fields },
-      update: fields,
-      select: { id: true },
-    });
-
-    // First submit (the team is not SHIPPED yet): ship it and tell the other members. Edits do neither.
-    if (team.status !== "SHIPPED") {
-      await tx.team.update({ where: { id: teamId }, data: { status: "SHIPPED", shippedAt: now } });
-      const members = await tx.teamMember.findMany({ where: { teamId }, select: { userId: true } });
-      await notify(
-        tx,
-        members.map((member) => ({
-          userId: member.userId,
-          type: "DEMO_SUBMITTED" as const,
-          actorId,
-          ideaId: team.ideaId,
-          teamId,
-        })),
-        now,
-      );
-    }
-    return ok({ demoId: demo.id });
+  const team = await tx.team.findUniqueOrThrow({
+    where: { id: teamId },
+    select: {
+      status: true,
+      ideaId: true,
+      idea: { select: { weekendDate: true } },
+      members: { where: { userId: actorId }, select: { id: true } },
+    },
   });
+
+  const editability = demoEditability({
+    isMember: team.members.length > 0,
+    status: team.status,
+    weekendDate: team.idea.weekendDate,
+    now,
+  });
+  if (editability !== "edit") {
+    const { code, message } = EDITABILITY_ERRORS[editability];
+    return err(code, message);
+  }
+
+  const demo = await tx.demo.upsert({
+    where: { teamId },
+    create: { teamId, submittedById: actorId, ...fields },
+    update: fields,
+    select: { id: true },
+  });
+
+  // First submit (the team is not SHIPPED yet): ship it and tell the other members. Edits do neither.
+  if (team.status !== "SHIPPED") await markShipped(tx, { actorId, teamId, ideaId: team.ideaId, now });
+  return ok({ demoId: demo.id });
+}
+
+/** Marks the team SHIPPED and tells the other members, in the caller's transaction. */
+async function markShipped(
+  tx: Prisma.TransactionClient,
+  args: { actorId: string; teamId: string; ideaId: string; now: Date },
+): Promise<void> {
+  const { actorId, teamId, ideaId, now } = args;
+  await tx.team.update({ where: { id: teamId }, data: { status: "SHIPPED", shippedAt: now } });
+  const members = await tx.teamMember.findMany({ where: { teamId }, select: { userId: true } });
+  await notify(
+    tx,
+    members.map((member) => ({ userId: member.userId, type: "DEMO_SUBMITTED" as const, actorId, ideaId, teamId })),
+    now,
+  );
 }

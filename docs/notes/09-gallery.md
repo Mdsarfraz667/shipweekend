@@ -4,7 +4,7 @@
 demo with its team and their roles. `getShippedProjectsForUser(userId)` and the
 `ShippedProjects` component give the public profile a "shipped projects" list.
 
-Code: `src/app/demos/page.tsx`, `loading.tsx`, `error.tsx`, `src/app/demos/[id]/page.tsx`,
+Code: `src/app/demos/(gallery)/` (page, loading), `src/app/demos/error.tsx`, `src/app/demos/[id]/(found)/page.tsx`,
 `not-found.tsx`; `src/server/queries/demos.ts`; `src/components/demos/*`
 (`DemoCard`, `DemoScreenshot`, `DemoMembers`, `ShippedProjects`, `ShippedProjectsList`).
 Tests: `tests/integration/demo-gallery.test.ts`, `tests/e2e/demos.spec.ts`.
@@ -76,12 +76,11 @@ The gallery is public and read-only, so the "permission" is *what is public*:
 
 ## Likely interview questions
 
-1. **Why does `/demos/<unknown>` return HTTP 200 instead of 404?**
-   `/demos/loading.tsx` makes the route stream: the 200 status line is sent before the
-   page calls `notFound()`. Next then renders the not-found UI and adds
-   `<meta name="robots" content="noindex">`, so search engines do not index it. If a
-   true 404 mattered, I would move the loading skeleton below the detail route (or
-   remove it there) so the status is decided before streaming starts.
+1. **How does `/demos/<unknown>` return HTTP 404 when the page streams?**
+   A `loading.tsx` fixes the status at 200 as soon as it is sent. The gallery's skeleton
+   is in the `(gallery)` route group, so it does not cover the detail route, and
+   `[id]/(found)/layout.tsx` checks the demo before its own skeleton streams (D-027). A
+   demo that has not shipped gets the same 404.
 
 2. **How would this scale to 100,000 demos?**
    The count plus `OFFSET` gets slower on deep pages. Ordering already uses an indexed

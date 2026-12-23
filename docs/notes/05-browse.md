@@ -14,8 +14,8 @@ view can be shared:
 | `page` | 1-based. Page size `IDEAS_PAGE_SIZE` (12) in `src/config/ideas.ts`. |
 
 Code: `src/lib/ideas-filters.ts` (pure parsing + URL building),
-`src/server/queries/ideas.ts` (`browseWhere`, `listOpenIdeas`), `src/app/ideas/page.tsx`,
-`loading.tsx`, `error.tsx`, `src/components/ideas/ideas-filter-form.tsx`, `idea-card.tsx`.
+`src/server/queries/ideas.ts` (`browseWhere`, `listOpenIdeas`), `src/app/ideas/(browse)/` (page,
+loading), `src/app/ideas/error.tsx`, `src/components/ideas/ideas-filter-form.tsx`, `idea-card.tsx`.
 
 ### Why `role` is "contains" but `skill` is exact
 
@@ -58,7 +58,7 @@ last page by the query (it needs the count first). LIKE wildcards in `role` (`%`
 
 1. Browser: `GET /ideas?skill=react&role=back&page=2` (link, shared URL, or the filter form).
 2. The proxy (`src/proxy.ts`) adds the path header; `/ideas` is public, no redirect.
-3. `src/app/ideas/page.tsx` awaits `searchParams` (a Promise in Next 16) and calls
+3. `src/app/ideas/(browse)/page.tsx` awaits `searchParams` (a Promise in Next 16) and calls
    `parseIdeaFilters` → `{ skill: "react", role: "back", from: null, to: null, page: 2 }`.
 4. `listOpenIdeas(filters, getDeps())` builds one `where` with `browseWhere`, runs
    `count`, clamps the page, then `findMany` with `orderBy weekendDate asc, createdAt desc,

@@ -448,6 +448,33 @@ are unmerged, and continue from there without redoing merged work.
   (5) live-stream cap and polling fallback, (6) /health, structured logging, backups,
   (7) email notifications with unsubscribe, (8) docs/DEPLOY.md. Do not deploy or change
   repository settings.
+- 2026-12-24 01:35 — Launch item 2 merged (fix/20-close-idea-lock-timeout, D-028):
+  `closeIdea`, `updateIdea`, `submitDemo` and `updateTeamSettings` now take the Team row
+  through the shared `lockTeam` and its lock timeout; a stuck wait answers CONFLICT "try
+  again". Branch CI with `main` merged in: 931 Vitest tests, 237 Playwright passed /
+  4 skipped. Independent review: no critical or high findings, merge as is. Three
+  follow-ups from it, all older than the branch, to do before the launch tag: (a) the
+  connection pool in `src/server/db.ts` has no statement, lock, idle-in-transaction or
+  connection timeout, so the plain inserts (`addTask`, `postUpdate`, participation,
+  webhook repo events) can still wait behind a stuck Team lock and exhaust the pool;
+  (b) database errors that `translateOrThrow` turns into a user message are not logged;
+  (c) `closeIdea` and `updateIdea` take the lock before the owner check.
+- 2026-12-24 02:20 — `main` after item 2: CI green, 236 Playwright passed / 4 skipped /
+  1 flaky. The flaky one is `ideas.spec.ts` "no serious axe violations … at phone width":
+  axe ran before the streamed document title arrived (`document-title`), passed on retry.
+  A test race, to fix in the follow-up branch by waiting for the title before the scan.
+- 2026-12-24 02:25 — Launch item 1 merged (fix/19-real-404, D-027). Cause: any
+  `loading.tsx` above a page commits status 200 before `notFound()` runs. Fix: the home,
+  `/ideas` and `/demos` pages and their skeletons moved into route groups (URLs
+  unchanged), and a `(found)/layout.tsx` for teams, demos, ideas and profiles looks the id
+  up before the skeleton streams; the idea edit route checks sign-in and ownership the
+  same way. Review (no critical or high) asked for three fixes, all done: ids that no row
+  can have are refused before the database (`src/lib/record-id.ts`; `/teams/%00` used to
+  answer 404 but log a PostgreSQL error, in production builds too), two typed
+  `revalidatePath` calls now include the route group, and the edit route is tested with
+  an invalid session cookie. Branch CI with `main` merged in: 956 Vitest tests,
+  265 Playwright passed / 4 skipped. Not tested: a valid session of a deleted user on the
+  edit route; skeletons on client-side navigation in the production build.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
@@ -573,8 +600,9 @@ more by hand in Chrome.
   of every page looks right.
 
 **Known defects and limits:** the test sign-in (development only) can sign in as any
-existing username and rewrites that user's stored gate numbers; unknown ids answer 200
-with a not-found page; `startTeam` is allowed after the weekend; `closeIdea` takes its
-row lock without a lock timeout; the seeded demo has no screenshot.
+existing username and rewrites that user's stored gate numbers; the seeded demo has no screenshot.
+Fixed since v1-core: `startTeam` after the weekend is refused (F-18, v1.7); `closeIdea` and
+the other team writers use the shared lock timeout (D-028); unknown ids answer a real
+404 (D-027).
 
 **In BLOCKED.md:** B-001, real GitHub sign-in needs a manual sign-in by the owner.

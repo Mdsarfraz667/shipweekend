@@ -181,18 +181,25 @@ export async function updateTeamSettings(
   if (changes.goal !== undefined && gate.access.team.status !== "FORMING") return goalLocked;
 
   // With a goal change, the write is conditional on FORMING so a start that lands in
-  // between cannot be followed by a goal edit.
-  const updated = await db.team.updateMany({
-    where: { id: teamId, ...(changes.goal !== undefined ? { status: "FORMING" as const } : {}) },
-    data: changes,
-  });
-  if (updated.count === 0) return goalLocked;
-
-  const team = await db.team.findUniqueOrThrow({
-    where: { id: teamId },
-    select: { goal: true, repoUrl: true, chatUrl: true },
-  });
-  return ok(team);
+  // between cannot be followed by a goal edit. The row lock is taken first only for its
+  // lock timeout (D-028): the UPDATE alone would wait behind a stuck transaction for good.
+  try {
+    return await db.$transaction(async (tx): Promise<Result<TeamSettings>> => {
+      await lockTeam(tx, teamId);
+      const updated = await tx.team.updateMany({
+        where: { id: teamId, ...(changes.goal !== undefined ? { status: "FORMING" as const } : {}) },
+        data: changes,
+      });
+      if (updated.count === 0) return goalLocked;
+      const team = await tx.team.findUniqueOrThrow({
+        where: { id: teamId },
+        select: { goal: true, repoUrl: true, chatUrl: true },
+      });
+      return ok(team);
+    }, TEAM_LOCK_TX_OPTIONS);
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 type StartedTeam = { status: TeamStatus; startedAt: Date };

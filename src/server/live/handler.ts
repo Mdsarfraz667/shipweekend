@@ -1,21 +1,12 @@
 import "server-only";
-import { z } from "zod";
 import { LIVE_CLIENT_TIMING, LIVE_STREAM_LIMITS, type LiveStreamLimits } from "@/config/live";
+import { recordIdSchema } from "@/lib/record-id";
 import { getTeamLiveVersion } from "@/server/queries/live";
 import { createStreamLimiter, type StreamLimiter } from "./stream-limiter";
 import { createTeamLiveStream } from "./team-stream";
 import { liveViewerSlot } from "./viewer";
 
 const LOG = "[live:team]";
-/** Longest accepted team id (cuid ids are ~25 characters; seeded test ids are longer). */
-const TEAM_ID_MAX = 64;
-
-/** Team ids are cuids (or test ids): letters, digits, "_" and "-" only. */
-export const liveTeamIdSchema = z
-  .string()
-  .min(1)
-  .max(TEAM_ID_MAX)
-  .regex(/^[A-Za-z0-9_-]+$/);
 
 export type LiveRouteContext = { params: Promise<{ id: string }> };
 
@@ -60,7 +51,7 @@ type LoadVersion = (teamId: string) => Promise<string | null>;
 
 /** The checked team id, or null for one that no team can have. */
 async function readTeamId(context: LiveRouteContext): Promise<string | null> {
-  const parsed = liveTeamIdSchema.safeParse((await context.params).id);
+  const parsed = recordIdSchema.safeParse((await context.params).id);
   return parsed.success ? parsed.data : null;
 }
 
