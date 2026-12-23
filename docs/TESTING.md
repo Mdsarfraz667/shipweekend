@@ -46,6 +46,10 @@ use `uniqueUsername()` so tests never collide.
   before the route announcer spoke, also with 150 ms added to every database round trip.
   So `htmlLimitedBots` (which blocks the response until the title is known) is not set.
 - `expectNoHorizontalScroll` measures once, on purpose: an overflow is a layout bug, not a
-  timing problem. Text widths depend on the machine's fonts, so a title that fits on a Mac
-  can overflow on CI. User-written text needs `[overflow-wrap:anywhere]` or `break-words`;
-  `search-countdown.spec.ts` checks the ideas and team pages with words longer than the screen.
+  timing problem. It compares with the layout width, because `window.innerWidth` grows with
+  the overflow in the `phone` project and hides part of it.
+- User-written text can be one word as long as its limit allows. `main` in `globals.css` sets
+  `overflow-wrap: anywhere` for everything inside it; do not add `break-words` there, it is
+  weaker (flex items cannot shrink below the word). `long-words.spec.ts` fills every text
+  field with such words and measures each page that shows them at 320px. Text widths depend
+  on the machine's fonts, so it uses words that are too long in any font.

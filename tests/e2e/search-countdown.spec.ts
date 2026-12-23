@@ -1,6 +1,5 @@
 import "dotenv/config";
 import type { Page } from "@playwright/test";
-import { IDEA_LIMITS, SEARCH_MAX_LENGTH } from "../../src/config/ideas";
 import { expect as baseExpect, test, type Pool } from "./db";
 import { expectNoAxeViolations, expectNoHorizontalScroll, SLOW, uniqueUsername } from "./helpers";
 import { PAST_SATURDAY, seedRoleSlot, seedTeam, seedUser, upcomingSaturday, type TeamStatus } from "./seed";
@@ -157,33 +156,5 @@ test("search and countdown pages have no axe violations and no horizontal scroll
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible(SLOW);
     await expectNoAxeViolations(page, path);
     await expectNoHorizontalScroll(page);
-  }
-});
-
-test("words longer than the screen wrap instead of scrolling the page sideways at 320px", async ({ page, db }) => {
-  test.slow();
-  await page.setViewportSize({ width: 320, height: 720 });
-  const token = uniqueToken("long");
-  const longTitle = token.padEnd(IDEA_LIMITS.titleMax, "W");
-  const idea = await seedListedIdea(db, longTitle);
-  await seedRoleSlot(db, idea.ideaId, "W".repeat(IDEA_LIMITS.roleNameMax), 1);
-  await db.query(`UPDATE "Idea" SET problem = $2, stack = $3 WHERE id = $1`, [
-    idea.ideaId,
-    "W".repeat(IDEA_LIMITS.problemMax),
-    ["w".repeat(IDEA_LIMITS.stackTagMax)],
-  ]);
-
-  const paths = [
-    `/ideas?q=${longTitle}`,
-    `/ideas?q=${uniqueToken("nomatch").padEnd(SEARCH_MAX_LENGTH, "W")}`,
-    `/ideas/${idea.ideaId}`,
-    `/teams/${idea.teamId}`,
-  ];
-  for (const path of paths) {
-    await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible(SLOW);
-    // Soft: one run names every page that overflows.
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect.soft(overflow, `horizontal overflow of ${path}`).toBeLessThanOrEqual(0);
   }
 });

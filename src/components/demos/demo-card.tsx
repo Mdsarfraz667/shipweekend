@@ -21,12 +21,12 @@ export function DemoCard({ demo }: { demo: DemoView }) {
         <p className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-muted">
           Weekend of {formatWeekendDate(demo.weekendDate)}
         </p>
-        <h2 id={headingId} className="text-lg leading-snug [overflow-wrap:anywhere]">
+        <h2 id={headingId} className="text-lg leading-snug">
           <Link href={`/demos/${demo.id}`} className="text-ink no-underline hover:underline">
             {demo.title}
           </Link>
         </h2>
-        <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">
+        <p className="text-sm text-ink-muted">
           {truncateText(demo.description, CARD_DESCRIPTION_LENGTH)}
         </p>
       </div>

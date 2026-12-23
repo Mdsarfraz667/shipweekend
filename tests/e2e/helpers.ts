@@ -111,10 +111,20 @@ export async function expectVisibleFocus(page: Page): Promise<void> {
   expect(focus.ok, `visible focus indicator on ${focus.what}`).toBe(true);
 }
 
-/** The page must not scroll sideways at the current viewport width. */
-export async function expectNoHorizontalScroll(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+/**
+ * The page must not scroll sideways at the current viewport width. Compares with the layout
+ * width, not window.innerWidth: with mobile emulation innerWidth grows with the overflow.
+ */
+export async function expectNoHorizontalScroll(page: Page, where = page.url()): Promise<void> {
+  const { overflow, widest } = await page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const beyond = [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > width + 1);
+    return {
+      overflow: document.documentElement.scrollWidth - width,
+      widest: beyond.slice(-3).map((e) => `<${e.tagName.toLowerCase()} class="${e.getAttribute("class") ?? ""}">`),
+    };
+  });
+  expect(overflow, `horizontal overflow on ${where}, past the edge: ${widest.join(" ")}`).toBeLessThanOrEqual(0);
 }
 
 /** Server actions and first-time dev-server compiles can be slow on a busy machine. */

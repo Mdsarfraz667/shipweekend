@@ -12,7 +12,7 @@ export function TeamHeader({ idea, team }: TeamHeaderProps) {
   return (
     <header className="space-y-3">
       <p className="font-mono text-sm font-semibold uppercase tracking-widest text-accent-ink">Team page</p>
-      <h1 className="break-words text-2xl sm:text-3xl">
+      <h1 className="text-2xl sm:text-3xl">
         <Link href={`/ideas/${idea.id}`} className="text-ink underline-offset-4 hover:underline">
           {idea.title}
         </Link>
@@ -46,7 +46,7 @@ export function TeamHeader({ idea, team }: TeamHeaderProps) {
         <ul aria-label="Stack" className="flex flex-wrap gap-2">
           {idea.stack.map((item) => (
             <li key={item}>
-              <Badge className="[overflow-wrap:anywhere]">{item}</Badge>
+              <Badge>{item}</Badge>
             </li>
           ))}
         </ul>

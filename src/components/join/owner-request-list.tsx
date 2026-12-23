@@ -93,7 +93,7 @@ function PendingRequest({
           <p className="text-sm text-ink-muted">
             wants <strong className="text-ink">{request.role.name}</strong> · {formatDate(request.createdAt)}
           </p>
-          {request.message ? <p className="mt-2 whitespace-pre-line break-words">{request.message}</p> : null}
+          {request.message ? <p className="mt-2 whitespace-pre-line">{request.message}</p> : null}
           {fit ? (
             <div className="mt-3">
               <FitSummary fit={fit} testId="requester-fit" />

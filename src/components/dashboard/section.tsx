@@ -62,4 +62,4 @@ export function DashboardEmpty({ title, description, action }: { title: string; 
 }
 
 /** Card shell for a list item; stays inside a 320px viewport (long words wrap). */
-export const ITEM_CLASSES = "min-w-0 rounded-lg border border-line bg-surface p-4 shadow-card [overflow-wrap:anywhere]";
+export const ITEM_CLASSES = "min-w-0 rounded-lg border border-line bg-surface p-4 shadow-card";

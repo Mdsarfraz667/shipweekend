@@ -29,17 +29,17 @@ export function IdeaCard({ idea, now, fit = null }: { idea: IdeaCardData; now: D
           {weekendCountdown(idea.weekendDate, now).sentence}
         </p>
       </div>
-      <h2 id={titleId} className="text-lg leading-snug [overflow-wrap:anywhere]">
+      <h2 id={titleId} className="text-lg leading-snug">
         <Link href={`/ideas/${idea.id}`} className="text-ink hover:text-accent">
           {idea.title}
         </Link>
       </h2>
-      <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">{excerpt(idea.problem)}</p>
+      <p className="text-sm text-ink-muted">{excerpt(idea.problem)}</p>
       <StackTags stack={idea.stack} label={`Stack for ${idea.title}`} />
       {fit ? <FitSummary fit={fit} testId="idea-fit" /> : null}
       <dl className="mt-auto grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="font-semibold">Open roles</dt>
-        <dd className="[overflow-wrap:anywhere]">{idea.openRoles.length > 0 ? idea.openRoles.join(", ") : "None — team is full"}</dd>
+        <dd>{idea.openRoles.length > 0 ? idea.openRoles.join(", ") : "None — team is full"}</dd>
         <dt className="font-semibold">Team</dt>
         <dd>
           {idea.memberCount} of {TEAM_MAX_MEMBERS}
