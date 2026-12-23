@@ -1,6 +1,6 @@
 import { Skeleton } from "@/components/ui";
 
-/** One idea, not the browse list (that is ../loading.tsx, "Loading ideas…"). */
+/** One idea, not the browse list (that is ideas/(browse)/loading.tsx, "Loading ideas…"). */
 export default function IdeaLoading() {
   return (
     <div role="status" aria-live="polite" className="mx-auto max-w-3xl space-y-8">

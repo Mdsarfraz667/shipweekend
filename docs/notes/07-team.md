@@ -121,10 +121,8 @@ garbage. The page checks again before rendering an `href` (defence in depth) and
 opens links with `rel="noopener noreferrer"`. There are unit tests for the function
 and integration tests for the service.
 
-**5. Why does an unknown team show the not-found page but return HTTP 200?**
-The segment has a `loading.tsx`, so Next streams the response: the 200 header is
-sent before the page component runs and calls `notFound()`. Next still renders the
-not-found UI and adds `<meta name="robots" content="noindex">`, so search engines
-don't index it. If a real 404 status mattered (for an API client, say), I'd remove
-the loading boundary for this route or look the team up before streaming starts. The
-e2e test checks the UI and the noindex tag.
+**5. How does an unknown team return HTTP 404 when the page streams?**
+Once `loading.tsx` starts streaming, the 200 header is sent and `notFound()` in the page
+is too late. So `(found)/layout.tsx`, which sits above that boundary, looks the team up
+first and calls `notFound()`. The skeleton streams only for teams that exist (D-027). The
+e2e tests check the status, the UI and the noindex tag.

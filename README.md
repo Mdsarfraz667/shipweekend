@@ -313,8 +313,6 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   re-check.
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
-- **Unknown idea, team, demo or profile URLs return HTTP 200** with the not-found page and
-  `noindex`, because those routes stream from a `loading.tsx` before the lookup.
 - **Accessibility is checked by machine and keyboard only**: axe (WCAG 2.0/2.1 A and AA,
   plus 2.2 AA rules such as target size) on every route at 320–1280 px, and keyboard-only
   Playwright tests. No real screen reader (VoiceOver, NVDA) session has been run

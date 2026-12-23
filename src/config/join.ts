@@ -7,8 +7,8 @@ export const JOIN_LIMITS = {
 } as const;
 
 /**
- * Transaction settings for accept/decline.
- * - lockTimeoutMs: how long one accept waits for the team row lock before giving up
+ * Transaction settings for every transaction that locks a Team row (team-lock.ts).
+ * - lockTimeoutMs: how long one call waits for the team row lock before giving up
  *   (Postgres `lock_timeout`, SQLSTATE 55P03 → typed CONFLICT "try again").
  * - maxWaitMs: how long Prisma waits for a free pool connection to start the transaction.
  * - timeoutMs: hard cap on the whole interactive transaction (Prisma rolls back after it).

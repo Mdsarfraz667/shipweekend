@@ -8,6 +8,7 @@ import { withRequestEmails } from "@/server/email/request-emails";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
+import { lockTeam, TEAM_LOCK_TX_OPTIONS, translateOrThrow } from "@/server/services/team-lock";
 
 type Tx = Prisma.TransactionClient;
 
@@ -69,9 +70,13 @@ type LockedIdea = {
 /**
  * Loads the idea for an owner-only change, locking its Team row first so a
  * concurrent accept/start (features 6–7, which lock the same row) cannot interleave.
+ * lockTeam's lock_timeout holds for the whole transaction, so the Idea row write that
+ * follows fails fast too (D-028).
  */
 async function loadForOwnerChange(tx: Tx, actorId: string, ideaId: string): Promise<Result<LockedIdea>> {
-  await tx.$queryRaw`SELECT id FROM "Team" WHERE "ideaId" = ${ideaId} FOR UPDATE`;
+  // An idea's team never changes, so its id can be read before the lock.
+  const team = await tx.team.findUnique({ where: { ideaId }, select: { id: true } });
+  if (team) await lockTeam(tx, team.id);
   const idea = await tx.idea.findUnique({
     where: { id: ideaId },
     select: {
@@ -92,6 +97,22 @@ async function loadForOwnerChange(tx: Tx, actorId: string, ideaId: string): Prom
     return err("RULE_VIOLATION", "The team has already started, so the idea can no longer be changed.");
   }
   return ok(idea);
+}
+
+/** Runs an owner-only change under the Team row lock; a lock wait that times out is CONFLICT "try again". */
+async function changeAsOwner(
+  actorId: string,
+  ideaId: string,
+  change: (tx: Tx, idea: LockedIdea) => Promise<Result<{ id: string }>>,
+): Promise<Result<{ id: string }>> {
+  try {
+    return await db.$transaction(async (tx) => {
+      const loaded = await loadForOwnerChange(tx, actorId, ideaId);
+      return loaded.ok ? change(tx, loaded.data) : loaded;
+    }, TEAM_LOCK_TX_OPTIONS);
+  } catch (error) {
+    return translateOrThrow(error);
+  }
 }
 
 /** Checks the requested role list against the stored slots. */
@@ -149,10 +170,8 @@ export async function updateIdea(
   }
   const data = parsed.data;
 
-  return db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
-    const loaded = await loadForOwnerChange(tx, actorId, ideaId);
-    if (!loaded.ok) return loaded;
-    const plan = planRoleChanges(loaded.data.roleSlots, data.roles);
+  return changeAsOwner(actorId, ideaId, async (tx, idea) => {
+    const plan = planRoleChanges(idea.roleSlots, data.roles);
     if (!plan.ok) return plan;
 
     await writeRoleSlots(tx, ideaId, data.roles, plan.data.removedIds);
@@ -174,9 +193,7 @@ export async function closeIdea(actorId: string, rawIdeaId: unknown, deps: Deps)
   const ideaId = parseIdeaId(rawIdeaId);
   if (!ideaId) return err("NOT_FOUND", IDEA_NOT_FOUND);
   return withRequestEmails(deps, (emails) =>
-    db.$transaction(async (tx): Promise<Result<{ id: string }>> => {
-      const loaded = await loadForOwnerChange(tx, actorId, ideaId);
-      if (!loaded.ok) return loaded;
+    changeAsOwner(actorId, ideaId, async (tx) => {
       await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
       await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now(), emails });
       return ok({ id: ideaId });

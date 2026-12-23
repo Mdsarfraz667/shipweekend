@@ -124,9 +124,8 @@ decline, edit and close for one team run one after another and each re-reads und
   tests/integration/teams-start-lock.test.ts (both queue orders behind a held lock, and 20
   concurrent start+accept iterations).
 - `updateIdea` / `closeIdea` (src/server/services/ideas.ts, `loadForOwnerChange`):
-  `SELECT id FROM "Team" WHERE "ideaId" = … FOR UPDATE` before checking owner, OPEN and
-  FORMING. Unlike `lockTeam`, this does not set `lock_timeout` and uses Prisma's default
-  transaction settings.
+  take the Team row lock before checking owner, OPEN and FORMING. Since D-028 this is the same
+  `lockTeam` helper, with the same lock timeout and transaction settings.
 Note: docs/notes/06-join.md still lists "closeIdea does not take the team lock" as a known
 residual; the code on main does take it, so that residual no longer applies.
 Rejected: start as a bare conditional update (the data was already safe because accept
@@ -447,6 +446,76 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-027 Unknown ids answer a real 404: the lookup runs before streaming starts
+Unknown team, demo, idea and profile ids showed the not-found page with HTTP 200. A
+`loading.tsx` is a `<Suspense>` boundary around everything below it. As soon as Next sends
+its fallback, the status is fixed at 200, and `notFound()` in the page comes too late
+(`node_modules/next/dist/docs/app/api-reference/file-conventions/loading.md`, "Status
+codes"). Each of these pages was below two boundaries or more: the root `loading.tsx`,
+those of `/ideas` and `/demos`, and usually its own.
+
+- **No boundary above the check.** The root, `/ideas` and `/demos` loading files moved, with
+  their page, into route groups: `(home)`, `ideas/(browse)`, `demos/(gallery)`. URLs did
+  not change. `/signin` and `/ideas/new` re-export the skeleton they had before.
+- **The check is a layout.** A `loading.tsx` does not wrap the `layout.tsx` next to it. So
+  `[id]/(found)/layout.tsx` looks the id up, calls `notFound()`, and only then does
+  `[id]/(found)/loading.tsx` stream. The group is needed because `notFound()` in a layout
+  renders the `not-found.tsx` of the segment above it, which is `[id]/not-found.tsx`.
+- **Small queries.** `teamExists`, `ideaExists` and `isPublicDemo` select only the id.
+  `isPublicDemo` uses the same filter as the gallery, so a demo that has not shipped
+  answers exactly like an unknown one. Profiles reuse `getPublicProfile` (one query per
+  request). The pages keep their own `notFound()` for a row deleted between the two reads.
+- **Malformed ids stop before the database.** `/teams/%00` reached PostgreSQL, which refuses a
+  NUL byte: the visitor got a 404, but the server logged a Prisma error each time.
+  `isPlausibleId` (`src/lib/record-id.ts`, 1–64 characters of `[A-Za-z0-9_-]`, the rule the
+  live route already had) now guards the checks and the page queries.
+- **`revalidatePath` with a type needs the group:** `revalidatePath("/ideas/[id]/(found)", "page")`.
+  A path without it does nothing and gives no error, so a unit test checks that each one exists.
+- **Editing an idea** has its own layout, which checks sign-in and ownership together. An
+  unknown idea and someone else's idea both answer 404, so the status tells nobody which
+  one it was. A signed-out visitor goes to sign-in for both.
+
+Rejected: removing the loading files (no skeleton for ids that exist); looking the id up in
+`src/proxy.ts` (the Next docs allow it, but it puts database access and the demo visibility
+rule in a second place, for every request); awaiting the lookup in the page with an inner
+`<Suspense>` (no skeleton to prefetch, so a click on a link waits for the page's first query).
+
+Known limits: one more primary-key query per page view, also when a link to such a page is
+prefetched. The first byte waits for it. The redirect from `/u/Octo` to `/u/octo` still
+happens in the page, after streaming starts, so it is done by the browser and not with a 308.
+
+New rule: do not add a `loading.tsx` at the root, in `ideas/`, `demos/`, `teams/` or `u/`,
+or directly in one of the `[id]` folders. `tests/e2e/not-found-status.spec.ts` fails if one
+comes back.
+
+## D-028 Every service that writes to a team or its idea uses the same lock timeout
+`closeIdea` locked the Team row with its own SQL and no `lock_timeout`, so behind a stuck
+transaction it waited until that transaction ended. It now goes through `lockTeam` with
+`TEAM_LOCK_TX_OPTIONS`, like accept and `startTeam`: after 5 seconds (`JOIN_TX.lockTimeoutMs`)
+it returns `CONFLICT` "Someone else is updating this team right now. Please try again.",
+nothing is changed, and the existing close form shows that message.
+
+- **Same gap, same fix.** `updateIdea` (it shares `loadForOwnerChange` with close),
+  `submitDemo` (its own `FOR UPDATE`) and `updateTeamSettings` (a bare `UPDATE "Team"`,
+  which waits for the same row lock) had no timeout either. All three now use the helper.
+  `rescheduleIdea`, `requestToJoin`, `declineRequest`, accept and start already did.
+- **Lock order** is Team row, then Idea, then child rows, in every service. `lockTeam` sets
+  the timeout for the whole transaction, so a wait on the Idea row ends the same way.
+- **One side effect.** Constraint errors and `JoinAbort` in these four services are now
+  translated by `translateOrThrow` too, instead of reaching the caller as a thrown error.
+
+Evidence: tests/integration/team-lock-timeout.test.ts holds the row from a second connection
+for longer than the timeout, then repeats the call once the row is free.
+
+Rejected: setting `lock_timeout` on the database role or the connection (one setting for
+everything, but migrations and the seed would get it too, and it is not visible in the
+code); a second helper that locks by idea id (two copies of the lock SQL to keep equal, to
+save one indexed read).
+
+Known limits: inserts that point to a team (tasks, progress updates, participation
+confirmations, webhook events) take a key-share lock on the Team row through the foreign
+key. They also wait while the row is locked, and they have no lock timeout.
 
 ## D-033 Join-request emails: sent after the commit through one interface, with signed unsubscribe links
 
