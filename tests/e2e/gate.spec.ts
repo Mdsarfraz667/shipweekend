@@ -1,9 +1,9 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { signInAs, uniqueUsername, type TestGate } from "./helpers";
+import { expectNoSeriousAxeViolations, signInAs, uniqueUsername, type TestGate } from "./helpers";
 
 // The e2e server runs with GITHUB_API_MODE=mock (playwright.config.ts): see src/server/github/mock-client.ts.
 const PREVIEW = "/dev/gate-preview";
+const GATE_PANEL = "[data-testid=gate-panel]";
 
 async function openPreview(page: Page, username: string, gate: TestGate) {
   await page.goto(`/signin?callbackUrl=${encodeURIComponent(PREVIEW)}`);
@@ -12,22 +12,13 @@ async function openPreview(page: Page, username: string, gate: TestGate) {
   await expect(page.getByRole("heading", { name: "GitHub experience check" })).toBeVisible();
 }
 
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page })
-    .include("[data-testid=gate-panel]")
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-}
-
 test("a passing user sees the verified state", async ({ page }) => {
   await openPreview(page, uniqueUsername("pass"), "PASSED");
   const status = page.getByTestId("gate-status");
   await expect(status).toContainText("Verified developer");
   await expect(status).toHaveAttribute("role", "status");
   await expect(page.getByRole("table")).toHaveCount(0);
-  await expectNoSeriousAxeViolations(page);
+  await expectNoSeriousAxeViolations(page, GATE_PANEL);
 });
 
 test("a failing user sees each number against its threshold with the gap", async ({ page }) => {
@@ -43,13 +34,13 @@ test("a failing user sees each number against its threshold with the gap", async
   await expect(row("Contributions").getByRole("cell")).toHaveText(["40", "200", "160 more contributions"]);
   await expect(page.getByText(/^You would qualify with 165 more days of account age, 15 more merged pull requests and 160 more contributions\.$/)).toBeVisible();
   await expect(page.getByText("You can still sign in, edit your profile and browse ideas.")).toBeVisible();
-  await expectNoSeriousAxeViolations(page);
+  await expectNoSeriousAxeViolations(page, GATE_PANEL);
 });
 
 test("a GitHub outage shows the retry state: neither verified nor failed", async ({ page }) => {
   await openPreview(page, uniqueUsername("gh-error"), "UNCHECKED");
   await expect(page.getByTestId("gate-status")).toContainText("Not checked yet");
-  await expectNoSeriousAxeViolations(page);
+  await expectNoSeriousAxeViolations(page, GATE_PANEL);
 
   await page.getByRole("button", { name: "Check now" }).click();
 
@@ -60,7 +51,7 @@ test("a GitHub outage shows the retry state: neither verified nor failed", async
   await expect(page.getByText("Verified developer")).toHaveCount(0);
   await expect(page.getByText("Not verified yet")).toHaveCount(0);
   await expect(page.getByRole("table")).toHaveCount(0);
-  await expectNoSeriousAxeViolations(page);
+  await expectNoSeriousAxeViolations(page, GATE_PANEL);
 });
 
 test("pressing re-check twice quickly shows the cooldown message", async ({ page }) => {

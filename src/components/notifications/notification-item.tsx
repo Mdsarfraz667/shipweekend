@@ -45,7 +45,7 @@ export function NotificationItem({ item }: { item: NotificationItemView }) {
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 space-y-1">
           {item.unread ? <Badge tone="accent">Unread</Badge> : null}
-          <p id={textId} className={cn("break-words", item.unread ? "font-semibold" : "text-ink-muted")}>
+          <p id={textId} className={cn(item.unread ? "font-semibold" : "text-ink-muted")}>
             {item.href ? (
               <Link
                 href={item.href}

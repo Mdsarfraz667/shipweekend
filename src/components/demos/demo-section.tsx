@@ -95,7 +95,7 @@ function DemoSummary({ demo }: { demo: NonNullable<TeamDemoContext["demo"]> }) {
     <div className="grid gap-4 sm:grid-cols-[minmax(0,16rem)_1fr]">
       <DemoScreenshot src={demo.screenshotUrl} alt="Screenshot of the team's demo" />
       <div className="space-y-3">
-        <p className="whitespace-pre-line [overflow-wrap:anywhere]">{demo.description}</p>
+        <p className="whitespace-pre-line">{demo.description}</p>
         <div className="flex flex-wrap items-center gap-2">
           <ExternalLink href={demo.liveUrl} variant="primary">
             Live demo

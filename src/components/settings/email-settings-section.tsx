@@ -22,7 +22,7 @@ export function EmailSettingsSection(props: EmailSettingsSectionProps) {
         <h2 id="email-settings-heading" className="text-xl">
           Emails
         </h2>
-        <p className="text-ink-muted [overflow-wrap:anywhere]">{destination(props)}</p>
+        <p className="text-ink-muted">{destination(props)}</p>
         <EmailPreferenceForm enabled={props.enabled} />
       </Card>
     </section>

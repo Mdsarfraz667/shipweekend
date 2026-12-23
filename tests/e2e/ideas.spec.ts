@@ -1,6 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
-import { signInAs, uniqueUsername } from "./helpers";
+import { expectNoHorizontalScroll, expectNoSeriousAxeViolations, signInAs, uniqueUsername } from "./helpers";
 
 // Each ideas route is compiled on its first visit under `next dev`; under load that can exceed 10s.
 const expect = baseExpect.configure({ timeout: 30_000 });
@@ -31,17 +30,6 @@ async function signedInPage(browser: Browser, gate: "PASSED" | "FAILED" = "PASSE
   const page = await context.newPage();
   await signInAs(page, username, gate, { callbackUrl: "/ideas/new" });
   return { context, page, username };
-}
-
-async function expectNoSeriousAxeViolations(page: Page): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-}
-
-async function expectNoHorizontalScroll(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
 }
 
 test("a passing user posts an idea and sees it on the detail page", async ({ page }) => {
