@@ -108,7 +108,7 @@ environment should not rely on that alone.
 - `AUTH_URL`: the public `https://` URL of the site.
 - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET`: a **separate** GitHub OAuth app whose callback is
   `https://<your-domain>/api/auth/callback/github`.
-- `AUTH_TRUST_HOST=true` only if the host sits behind a proxy that rewrites the Host header.
+- `AUTH_TRUST_HOST`: not set. It has no effect while `AUTH_URL` is set (`docs/DEPLOY.md`).
 - `TEST_DATABASE_URL` is not needed in production.
 
 **How to tell it worked.**
@@ -118,8 +118,8 @@ environment should not rely on that alone.
 
 ## 6. First push: what CI will do
 
-**Why.** `.github/workflows/ci.yml` has never run on GitHub. Expect the first run to be
-the first real check of it.
+**Done.** The repository is on GitHub and `.github/workflows/ci.yml` runs on every push. The
+steps below are kept as a record of the first push; there is nothing left to do here.
 
 **What it needs.** No repository secrets. Every value in the workflow is a placeholder
 (`ci-placeholder-…`); CI never talks to GitHub OAuth and uses `GITHUB_API_MODE=mock`. It
@@ -137,8 +137,7 @@ The job has a 30-minute timeout.
 2. Open the "Actions" tab and watch the "CI" workflow.
 3. If GitHub asks you to enable Actions for the repository, enable them.
 
-**What could go wrong on the first run** (none of these has been observed, because it has
-never run):
+**What could go wrong on the first run** (written before it ran):
 - `pnpm/action-setup@v4` reads the pnpm version from `packageManager` (`pnpm@12.23.0`).
   If that version cannot be installed there, pin `version:` in the workflow step.
 - `tests/integration/teams-start-lock.test.ts` has been flaky locally (it reads
