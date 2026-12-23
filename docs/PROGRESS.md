@@ -615,6 +615,31 @@ are unmerged, and continue from there without redoing merged work.
   live refresh that starts while axe is scanning could leave the page untitled; not
   seen in any run. Not tested: the title on a production build while signed in. User
   text placed outside `main` later (header, footer) would need its own wrapping.
+  CI on `main` after this merge (d4467c6): 301 Playwright passed / 4 skipped, 0 flaky.
+- 2026-12-24 06:05 — Webhook security fix merged (fix/29-webhook-team-secret, D-034,
+  correcting D-024). Found while writing the deployment guide: D-024 used one app-wide
+  `GITHUB_WEBHOOK_SECRET` that the operator hands to every team owner, and the route
+  trusted the repository named inside the signed payload. So anyone holding that secret
+  could sign a payload naming another team's repository and put false activity (name,
+  branch, commit message, PR title, a github.com link) on that team's page. A test that
+  does exactly this stored a forged row on the old code. It could be abused since F-16
+  (v1.5); no webhook was ever installed and nothing is deployed. Now each team has its
+  own payload URL, `/api/webhooks/github/<team id>`, and its own secret, derived from
+  the app secret with HKDF and never stored. The signature is checked with the URL
+  team's key before any team query; an unknown team, a malformed id and a wrong
+  signature all get the same 401; the raw app secret is refused; the payload must name
+  that team's saved repository. The old URL is gone (404). The owner sees the URL and a
+  "Show webhook secret" button (owner only, checked on the server, 20 an hour, never in
+  the page's HTML, never logged). No schema change. Existing webhook tests moved to the
+  new URL and secret with the same assertions; none deleted. Branch CI with `main`
+  merged in: 1411 Vitest tests, 303 Playwright passed / 4 skipped, 0 flaky.
+  Known limits: an owner knows one derived value and can test guesses of the app secret
+  offline, so it must be long and random (`openssl rand -hex 32`; the code still accepts
+  16 characters); changing the app secret changes every team's secret at once; an owner
+  can still post false activity on their own team's page; no real GitHub delivery has
+  ever been received. The builder could not run Playwright locally after the last merge
+  of `main` (a safety check blocked its lock command and it did not retry); CI ran the
+  full suite on that code.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
