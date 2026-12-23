@@ -467,6 +467,12 @@ those of `/ideas` and `/demos`, and usually its own.
   `isPublicDemo` uses the same filter as the gallery, so a demo that has not shipped
   answers exactly like an unknown one. Profiles reuse `getPublicProfile` (one query per
   request). The pages keep their own `notFound()` for a row deleted between the two reads.
+- **Malformed ids stop before the database.** `/teams/%00` reached PostgreSQL, which refuses a
+  NUL byte: the visitor got a 404, but the server logged a Prisma error each time.
+  `isPlausibleId` (`src/lib/record-id.ts`, 1–64 characters of `[A-Za-z0-9_-]`, the rule the
+  live route already had) now guards the checks and the page queries.
+- **`revalidatePath` with a type needs the group:** `revalidatePath("/ideas/[id]/(found)", "page")`.
+  A path without it does nothing and gives no error, so a unit test checks that each one exists.
 - **Editing an idea** has its own layout, which checks sign-in and ownership together. An
   unknown idea and someone else's idea both answer 404, so the status tells nobody which
   one it was. A signed-out visitor goes to sign-in for both.
