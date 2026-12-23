@@ -15,12 +15,13 @@ export default defineConfig({
   },
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx", "tests/**/*.test.ts"],
-    exclude: [".worktrees/**", "src/generated/**", ".next/**", "test-results/**", "playwright-report/**", "node_modules/**", "tests/e2e/**"],
+    exclude: [".worktrees/**", "src/generated/**", ".next/**", ".next-e2e/**", "test-results/**", "playwright-report/**", "node_modules/**", "tests/e2e/**"],
     environment: "node",
     globalSetup: ["./tests/setup/vitest-global.ts"],
     // One real PostgreSQL database per checkout: run test files one at a time.
     fileParallelism: false,
-    env: { DATABASE_URL: testDbUrl },
+    // APP_BUILD_KIND is compiled in by next.config.ts; Vitest has no such step.
+    env: { DATABASE_URL: testDbUrl, APP_BUILD_KIND: "development" },
     testTimeout: 15_000,
     hookTimeout: 60_000,
   },

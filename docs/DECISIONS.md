@@ -31,11 +31,14 @@ Auth.js Credentials sign-in (needed for the test sign-in path) only works with J
 sessions. The adapter still stores `User` and `Account` (the GitHub token the gate needs).
 Rejected: database sessions (cannot be combined with the Credentials test sign-in).
 
-## D-006 Test sign-in is off whenever `NODE_ENV=production`
+## D-006 Test sign-in never exists in a normal production build
 `ENABLE_TEST_LOGIN=true` turns on a username-only sign-in for local development and
-Playwright. It is ignored in a production build, so Playwright runs against `next dev`
-and the production build is verified separately with `pnpm build`.
+Playwright. It is ignored in a normal production build (`pnpm build`). Mock GitHub
+(`GITHUB_API_MODE=mock`) follows the same rule.
 Rejected: a flag that also works in production builds (could be switched on by mistake).
+
+Updated by D-032: "production build" is now decided when the code is compiled, not by
+reading `NODE_ENV` while it runs, and Playwright also runs against a separate e2e build.
 
 ## D-007 Per-worktree test databases and ports
 Tests in a worktree use a database name and dev-server port derived from the worktree
@@ -447,3 +450,56 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-032 Playwright also runs on a production build; the test sign-in is a build-time choice
+
+**The hole this closed.** D-006 read `NODE_ENV` at runtime. `next start` accepts a
+`NODE_ENV` that is already set and only prints a warning, so a normal production build
+started with `NODE_ENV=development` and `ENABLE_TEST_LOGIN=true` did show and accept the
+test sign-in (reproduced before the change). Now the environment cannot do that.
+
+**How the kind of build is fixed.** `next.config.ts` works out `development`, `e2e` or
+`production` from the Next.js phase and passes it through the `env` config option, which
+replaces the expression `process.env.APP_BUILD_KIND` with a literal in the compiled code.
+`src/config/e2e-build.ts` reads it once; an unknown or missing value means `production`.
+`isTestLoginEnabled()` and `githubApiMode()` in `src/config/env.ts` both depend on it.
+
+| Build | Command | Output | Test sign-in and mock GitHub |
+|---|---|---|---|
+| development | `pnpm dev` | `.next/dev` | when switched on and `NODE_ENV` is not `production` (as before) |
+| e2e | `pnpm build:e2e` | `.next-e2e` | when switched on **and** the runtime guards below hold |
+| production | `pnpm build` | `.next` | never |
+
+**The guards.** Each one works without the others:
+1. The value is compiled in. No runtime variable is read to decide it.
+2. `pnpm build` and `pnpm start` clear `E2E_BUILD`, so a value left in the environment or in
+   `.env` does not change them.
+3. The e2e build has its own directory. A plain `next start` never serves it.
+4. `next build` and `next start` stop with an error for an e2e build unless the database
+   name passes the seed's rule (now shared, `src/config/test-database.ts`) and the
+   `AUTH_URL` host is `localhost` or `127.0.0.1`.
+5. The same two checks run again each time the code asks whether the test sign-in or mock
+   GitHub is on.
+6. Every page of an e2e build shows "Test build with a test sign-in. Do not deploy."
+
+**Proof.** `pnpm check:prod-guards` builds normally with every related variable set to its
+most permissive value, serves that build under three `NODE_ENV` values and attacks it: the
+form, the provider list, the credentials callback, the server action called directly,
+`/dev/gate-preview`, and the gate re-check (to detect mock GitHub). It then checks the
+refusals in guard 4. When `.next-e2e` exists it runs the same probes there, where all of
+them must succeed; otherwise a broken probe would look like a pass. CI runs it.
+
+Rejected:
+- *A runtime flag such as `ALLOW_TEST_LOGIN_IN_PRODUCTION`.* One wrong variable on a real
+  deployment would let anyone sign in as anyone.
+- *Only the runtime checks (database name, local URL).* They depend on what a deployer
+  names things, so they are the second line, not the first.
+- *`next start` with `NODE_ENV=test`.* It needs the runtime `NODE_ENV` check, which is the
+  hole above, and it does not test what is deployed.
+- *Creating session cookies in the tests instead of signing in.* It would leave the
+  sign-in path untested and need every spec to change.
+
+Known limits: the code of the form and of the action is still inside a normal build; it is
+unreachable or refuses, not removed. A server started with `next dev` is still not safe to
+expose (D-006). Someone who runs `next build` directly with `E2E_BUILD=true`, a test-named
+database and a localhost `AUTH_URL` gets an e2e build; that is what the script does.

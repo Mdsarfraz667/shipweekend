@@ -26,7 +26,8 @@ are the last line of defence.**
   (`src/server/auth/session.ts`), called in every protected page and every server action;
   it verifies the JWT and re-reads the user from the database.
 - **Test sign-in** (username + chosen gate result) for development and Playwright, only
-  when `ENABLE_TEST_LOGIN=true` and `NODE_ENV !== "production"` (`src/config/env.ts`).
+  when `ENABLE_TEST_LOGIN=true` and the code was compiled as a development or e2e build
+  (`src/config/env.ts`, `src/config/e2e-build.ts`, D-032).
 - **Safe redirects.** Every `callbackUrl`/`next` goes through `safeCallbackUrl`
   (`src/lib/safe-redirect.ts`): only same-origin relative paths; `//evil`, backslashes and
   control characters fall back to `/`.
@@ -39,8 +40,8 @@ are the last line of defence.**
 **Questions**
 1. *Why is the test sign-in safe?* It cannot exist in a production build: the Credentials
    provider is only registered when `isTestLoginEnabled()` is true, `authorize` checks it
-   again, the form is not rendered, and the function returns false whenever
-   `NODE_ENV=production`, regardless of the flag. Unit tests cover the flag combinations.
+   again, the form is not rendered, and the function returns false in every normal build
+   because the kind of build is compiled in. `pnpm check:prod-guards` attacks such a build.
    The honest weak spot: on a server started with `next dev` (NODE_ENV=development) and
    the flag on, anyone could sign in as **any** username, including a real user's, because
    the upsert matches on username. So "never expose `next dev` publicly with the flag on"
