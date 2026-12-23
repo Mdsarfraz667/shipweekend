@@ -487,7 +487,7 @@ would need the proxy to set a header for every page.
 `DATABASE_URL`, so an exported app variable can never become the target of a restore.
 
 Rejected: pino or winston (a dependency, worker-thread transports and bundler settings for
-what is about 150 lines here); logging every request (the host already does); a separate
+what is under 200 lines here); logging every request (the host already does); a separate
 connection for the health check (it would say "ok" while the app's own pool is unusable);
 wrapping `console` globally (it would change what libraries print).
 
