@@ -249,6 +249,7 @@ product is about, without anyone having to write an update.
 
 **Outcome.** Built on `feat/16-webhooks`: signed `POST /api/webhooks/github`, `RepoEvent` table (migration `20261222231925_repo_events`), Repo activity on the team page and the owner's connect block (D-024).
 Tested with mocked, signed payloads only (unit, integration on PostgreSQL, Playwright desktop + phone); no real GitHub delivery has been received.
+Merged as 1a7f776, tagged `v1.5-webhooks`. Known limits: one app-wide secret (an owner who is given it could forge events for another team's repository), no rate limit on the endpoint.
 
 ## F-17 Live team updates on the team page (tag `v1.6-live-team`)
 

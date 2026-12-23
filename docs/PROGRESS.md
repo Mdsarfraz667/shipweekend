@@ -44,6 +44,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 13 | In-app notifications (F-13) | **merged**, tagged `v1.2-notifications` | feat/13-notifications | db67e63 |
 | 14 | Owner dashboard (F-14) | **merged**, tagged `v1.3-dashboard` | feat/14-dashboard | 11fd0af |
 | 15 | Idea search + weekend countdown (F-15) | **merged**, tagged `v1.4-search-countdown` | feat/15-search-countdown | 5bc05c5 |
+| 16 | GitHub webhook repo activity (F-16) | **merged**, tagged `v1.5-webhooks` | feat/16-webhooks | 1a7f776 |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -381,6 +382,26 @@ are unmerged, and continue from there without redoing merged work.
   a quiet machine they need a real fix. Main after the merge has the same code as the
   checked branch; the next full run on main (with the race loop) happens with the
   webhook merge.
+
+- 2026-12-23 06:25 — F-16 GitHub webhook repo activity merged (1a7f776), tagged
+  `v1.5-webhooks`. Signed `POST /api/webhooks/github` (secret configured, else 503;
+  body capped at 1 MB; HMAC-SHA256 checked on the raw bytes with a constant-time
+  compare before anything is parsed; event allow-list; Zod on the payload), `RepoEvent`
+  table (migration `20261222231925_repo_events`, unique per delivery and team, so a
+  redelivery is stored once), "Repo activity" on the team page, connect steps for the
+  owner only. Only started or shipped teams record events. Existing tests: one import
+  line extended in `proxy.test.ts`; nothing weakened or deleted.
+  Branch with main merged in: lint 0, type-check 0, vitest 61 files / 835 tests,
+  build 0, Playwright 217 passed / 4 skipped.
+  Main after the merge (migration applied to the dev database): lint 0, type-check 0,
+  vitest 61 files / 835 tests, build 0, race loop 20/20 in 110s, Playwright
+  217 passed / 4 skipped. Secret scan repeated: 0 history lines and 0 tracked files for
+  the three real `.env` values; 0 token or private-key patterns.
+  Not verified and known limits: no real GitHub delivery has ever been received (mocked,
+  signed payloads only, as instructed); one app-wide secret, so an owner who is given
+  it could forge events for another team's repository (per-team secrets would fix it);
+  no rate limit on the endpoint; the feature is off until `GITHUB_WEBHOOK_SECRET` is
+  set in `.env` (docs/SETUP_FOR_HUMAN.md §8).
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
