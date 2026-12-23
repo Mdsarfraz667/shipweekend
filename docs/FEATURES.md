@@ -81,8 +81,8 @@ display "9+") as text for screen readers too ("Notifications, 3 unread").
 
 **Why.** Today an owner only learns about a request by opening the idea page, and a
 requester only learns the answer by going back to look. On a 48-hour timeline that
-delay decides whether a team forms. In-app only: no email, so no new secret or outside
-service is needed.
+delay decides whether a team forms. F-13 itself is in-app only. Emails for the three
+join-request events were added later, before launch (decision D-033).
 
 **Design.** One new table `Notification` (id, userId, type enum, ideaId?, teamId?,
 actorId?, createdAt, readAt?), index (userId, readAt, createdAt). One migration. The row

@@ -447,3 +447,57 @@ with a scheduled job (it needs a scheduler, and it loses the team).
 Known limits: the owner can also change the date of a missed idea in the edit form, and
 that path sends no notification. The Accept button is still shown on a missed idea; the
 server refuses with a plain message.
+
+## D-033 Join-request emails: sent after the commit through one interface, with signed unsubscribe links
+
+Join request received, accepted and declined are emailed as well as notified in the app.
+
+- **Interface.** `EmailSender` (`src/server/email/sender.ts`) has one method, `send(message)`,
+  and reaches the services as `deps.email`. `createEmailSender()` chooses it from
+  `EMAIL_PROVIDER`. Only the console sender exists; it prints the email in the server log with
+  the address masked. No provider package was added.
+- **Production without a provider.** `deps.email` is null: emails are skipped and one warning is
+  logged per process. The console sender is refused there, because it would look like working
+  email and it prints message bodies. An unknown provider name is also treated as "none".
+- **Who is emailed.** Exactly the users whose rows `notify()` writes for these three types. The
+  services put the same rows in a queue inside the transaction (`withRequestEmails` in
+  `src/server/email/request-emails.ts`). So bulk declines (role filled, idea closed, team
+  started) are emailed: the requester is waiting for an answer and it does not matter to them
+  which button caused it. There is one decline text, and it names those reasons.
+- **After the commit, best effort.** When the transaction has committed and returned ok,
+  `deps.defer` runs the sending with Next's `after()`, once the response is sent. The address and
+  the setting are read at that moment. Messages go one at a time; a failure is logged (event,
+  user id, error name, never the address) and the next one still goes.
+- **What can be lost.** If the process dies, is redeployed or reaches its time limit between the
+  commit and the send, or if the provider fails, that email is never sent. There is no retry. The
+  in-app notification is in the transaction, so the user still finds the answer in the app.
+- **Address.** `User.email`, as GitHub returned it at first sign-in. `emailVerified` is not
+  checked: the GitHub sign-in never sets it, so checking would block every email. A null address,
+  or one that is not a single plain address, is skipped.
+- **Content.** Plain text only, so there is no HTML to escape. Control characters, line breaks
+  and text-direction marks are removed from the idea title and username, and both are cut. The
+  actor is shown by GitHub username, not display name, because a display name can hold any text,
+  including a link. The requester's message is left out for the same reason. Links use `AUTH_URL`,
+  never the request's Host header.
+- **One switch.** `User.emailNotifications` (default true, migration
+  `20261223192416_email_notifications`) covers all three emails. Three switches would be more
+  settings than three rare emails need.
+- **Unsubscribe link.** `/unsubscribe?token=<user id>.<HMAC-SHA-256>`. The key is derived from
+  `AUTH_SECRET` with HKDF for this purpose only, and signatures are compared with
+  `timingSafeEqual`. The token does not expire, since an old email must still work, and it can
+  only switch emails off. The GET page only reads, so a mail scanner that opens links changes
+  nothing. Its button posts to `/api/unsubscribe`, the same route the `List-Unsubscribe` and
+  `List-Unsubscribe-Post` headers name for one-click unsubscribe (RFC 8058). Repeating it is fine.
+
+Rejected: a durable outbox table with a worker (survives crashes and allows retries, but needs a
+scheduler, claiming, retry limits and clean-up, for an email that repeats what the app already
+shows; it is the next step if lost emails become a real problem, and `withRequestEmails` is the
+one place to change); sending inside the transaction (holds the Team lock during a network call,
+and can email about something that is then rolled back); awaiting the send in the action (the user
+waits for the provider); a random token stored per user (a column and a lookup, for nothing the
+signature does not give); unsubscribing on GET (scanners would do it).
+
+Known limits: no real provider has sent a message, so delivery, spam placement and the one-click
+headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
+already sent. The stored address is not refreshed when it changes on GitHub. `/api/unsubscribe`
+has no rate limit of its own.

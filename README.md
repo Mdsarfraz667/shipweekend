@@ -19,7 +19,8 @@ A bell in the header shows how many notifications are unread, and `/notification
 them newest first: a request to join your idea, the answer to your request (also when the
 idea is closed or the team starts without you), your team starting, and a teammate
 submitting the demo. Each links to the idea or team page; you mark them read one by one or
-all at once. In-app only: no email, no polling.
+all at once. The count is read on page load, without polling. The three join-request events
+(received, accepted, declined) can also be emailed; see [Email](#email).
 
 On `/ideas`, a Search field finds ideas by words in the title, the problem text or the
 stack tags (every word must match, case-insensitive); it is kept in the URL as `q` and
@@ -118,6 +119,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored when `NODE_ENV=production`. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
+| `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
 | `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
@@ -244,18 +246,18 @@ Where the rules live:
   `unique(ideaId, userId)` on join requests, `unique(teamId, confirmerId, subjectId)`,
   `CHECK (memberCount BETWEEN 1 AND 4)`, `CHECK (confirmerId <> subjectId)`.
 - **Services return a `Result`** (`src/server/result.ts`) for expected failures and take
-  `deps = { now, github }` so tests can pin the clock and fake GitHub.
+  `deps = { now, github, email, defer }` so tests can pin the clock, fake GitHub and record emails.
 
 ## Project layout
 
 ```
 prisma/
   schema.prisma          database schema (CHECK constraints are in the migration SQL)
-  migrations/            the v1-core schema (D-004) + notifications (D-021)
+  migrations/            the v1-core schema (D-004) + one per later feature that needed it
   seed.ts, seed/         development seed (guard, data, run)
 scripts/race-loop.sh     runs the race test 20 times
 src/
-  app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /u/[username],
+  app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /unsubscribe, /u/[username],
                          /ideas, /ideas/new, /ideas/[id], /ideas/[id]/edit, /teams/[id],
                          /demos, /demos/[id], /dev/gate-preview (test sign-in only), /api/auth
   auth.ts                Auth.js config (GitHub + test sign-in, JWT sessions)
@@ -295,7 +297,7 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |
 | Browse filters | Search text (`q`), filters (`skill`, `role`, `from`, `to`) and page number in the URL, plain GET form (`next/form`), offset pagination; `q` is `ILIKE` with escaped wildcards on title and problem plus an exact match on the lower-cased stack tags, inside the same `where` as the filters | Client state + fetch; cursor pagination; full-text `tsvector` + GIN or a trigram index for `q` (needs a migration) | Shareable links, back button and no-JavaScript all work; the server renders exactly what the URL says. The data set (upcoming open ideas) is small, and numbered pages need the total anyway; list, count and pages share one `where`, so they cannot disagree. (D-023) |
 | Schema rollout | Whole schema in the first migration | One migration per feature | Features were built in parallel branches; none of them needed a migration, so they never conflicted. (D-004) Notifications (F-13) later added the second migration (D-021). |
-| Notifications | `Notification` row inserted by `notify(tx, rows)` inside the event's transaction; sentence built at read time; count read on page load | After-commit writes or an outbox + worker; storing rendered text; polling/websockets; email | A notification exists exactly when its event committed, with no worker or retry. Text never goes stale and copies no user text. Cost: the bell only updates on navigation. (D-021) |
+| Notifications | `Notification` row inserted by `notify(tx, rows)` inside the event's transaction; sentence built at read time; count read on page load | After-commit writes or an outbox + worker; storing rendered text; polling/websockets | A notification exists exactly when its event committed, with no worker or retry. Text never goes stale and copies no user text. Cost: the bell only updates on navigation. (D-021) |
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
 
 All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
@@ -321,6 +323,8 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   updates are planned after v1-core (`docs/FEATURES.md`).
 - **The GitHub webhook has never received a real delivery.** It is tested with mocked,
   signed payloads only; GitHub needs a public URL (`docs/SETUP_FOR_HUMAN.md` §8).
+- **No real email has ever been sent.** Only the development console sender exists; a provider
+  has to be added first (see [Email](#email)).
 - **No re-request** after a decline; one join request per user per idea, ever.
 - Light theme only.
 
@@ -364,3 +368,29 @@ Security notes:
   and PR title ≤ 200, links only if `https://github.com/…`), rendered as React text.
 - **No session, cookies or CSRF token** on this route (the signature is the
   authentication); `src/proxy.ts` does not run for `/api`. The route never calls GitHub.
+
+## Email
+
+Three events are emailed as well as shown in the app: a join request received (to the idea
+owner), accepted and declined (to the requester). Whoever gets the in-app notification gets the
+email, so requests declined because the role was filled, the idea was closed or the team started
+are emailed too. The address is the one GitHub gave at sign-in; without one, nothing is sent.
+
+**See emails in development.** Sign in as a seeded user (they have `@example.test` addresses;
+other test sign-in users have none), send or answer a join request, and look at the `pnpm dev`
+output. Each email is printed as `[email] (console, not sent)` with its text; the address is
+masked. The unsubscribe link in it works.
+
+**Plug in a provider.** `EmailSender` in `src/server/email/sender.ts` has one method, `send`.
+Write a sender for the provider, then add a case for its name in `createEmailSender()`, which
+reads `EMAIL_PROVIDER`; the comment there lists the steps. It must time out by itself, throw when
+the provider refuses, and pass on `message.headers` (the one-click `List-Unsubscribe` headers).
+Until then production logs "emails are skipped" once and sends nothing.
+
+**Turning emails off.** One switch covers all three: "Email me about join requests" on
+`/settings/profile`, on by default. Every email also links to `/unsubscribe`, which works without
+signing in. Opening the link changes nothing; the button does. The links are signed with a key
+derived from `AUTH_SECRET`, so changing that secret breaks the links in emails already sent.
+
+Emails are sent after the response, once, without retries. If the server stops in between, the
+email is lost and the in-app notification remains. See `docs/DECISIONS.md` D-033.
