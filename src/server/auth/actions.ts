@@ -3,11 +3,11 @@
 import { headers } from "next/headers";
 import { AuthError } from "next-auth";
 import { signIn, signOut, TEST_LOGIN_PROVIDER_ID } from "@/auth";
-import { isTestLoginEnabled, trustedProxyHops } from "@/config/env";
+import { isTestLoginEnabled } from "@/config/env";
 import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
-import { clientIp } from "@/lib/client-ip";
 import { postSignInTarget } from "@/app/signin/sign-in-target";
 import { testLoginSchema } from "@/server/auth/test-login";
+import { clientSubject } from "@/server/rate-limit/client-subject";
 import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { zodFieldErrors, type ErrorCode } from "@/server/result";
 
@@ -19,7 +19,7 @@ export type TestSignInState = {
 export type GithubSignInState = { message?: string; code?: ErrorCode };
 
 async function limitByAddress(rule: RateLimitRule) {
-  return enforceRateLimit(rule, clientIp(await headers(), trustedProxyHops()), new Date());
+  return enforceRateLimit(rule, clientSubject(await headers()), new Date());
 }
 
 export async function signInWithGithub(_prev: GithubSignInState, formData: FormData): Promise<GithubSignInState> {

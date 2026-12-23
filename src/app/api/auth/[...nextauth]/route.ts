@@ -1,32 +1,49 @@
 import type { NextRequest } from "next/server";
 import { handlers, TEST_LOGIN_PROVIDER_ID } from "@/auth";
-import { isTestLoginEnabled, trustedProxyHops } from "@/config/env";
+import { isTestLoginEnabled } from "@/config/env";
 import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
-import { clientIp } from "@/lib/client-ip";
+import { clientSubject } from "@/server/rate-limit/client-subject";
 import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
 
 /*
  * Auth.js over HTTP, with the sign-in limits of D-030 in front. The forms on /signin do
  * not come through here (signIn() calls Auth.js in process), so src/server/auth/actions.ts
  * applies the same rules; one sign-in start is counted once, whichever way it came.
+ *
+ * Only requests with the cookie Auth.js needs are counted. Without it Auth.js refuses before
+ * it calls GitHub. Its cookies are SameSite=Lax, so images and forms on other websites do not
+ * carry them: such a page cannot use up the budget of everybody behind its visitor's address.
  */
 
 type Context = RouteContext<"/api/auth/[...nextauth]">;
 type Handler = (request: NextRequest) => Promise<Response>;
 
+/** Names in @auth/core 0.41 (lib/utils/cookie.js); the prefixed ones are used over HTTPS. */
+const PKCE_COOKIES = ["authjs.pkce.code_verifier", "__Secure-authjs.pkce.code_verifier"];
+const CSRF_COOKIES = ["authjs.csrf-token", "__Host-authjs.csrf-token"];
+
+function hasCookie(request: Request, names: readonly string[]): boolean {
+  const sent = (request.headers.get("cookie") ?? "").split(";").map((pair) => pair.split("=")[0]?.trim() ?? "");
+  return names.some((name) => sent.includes(name));
+}
+
+type Limited = { rule: RateLimitRule; cookies: readonly string[] };
+
 /** Starting a sign-in and coming back from the provider. Session, CSRF and sign-out are not limited. */
-function ruleFor(method: string, [action, provider]: string[]): RateLimitRule | null {
+function ruleFor(method: string, [action, provider]: string[]): Limited | null {
   if (action === "callback") {
-    return provider === TEST_LOGIN_PROVIDER_ID && isTestLoginEnabled() ? RATE_LIMITS.testSignIn : RATE_LIMITS.signInCallback;
+    return provider === TEST_LOGIN_PROVIDER_ID && isTestLoginEnabled()
+      ? { rule: RATE_LIMITS.testSignIn, cookies: CSRF_COOKIES }
+      : { rule: RATE_LIMITS.signInCallback, cookies: PKCE_COOKIES };
   }
-  return action === "signin" && method === "POST" ? RATE_LIMITS.signInStart : null;
+  return action === "signin" && method === "POST" ? { rule: RATE_LIMITS.signInStart, cookies: CSRF_COOKIES } : null;
 }
 
 function limitSignIn(handler: Handler) {
   return async function handle(request: NextRequest, context: Context): Promise<Response> {
-    const rule = ruleFor(request.method, (await context.params).nextauth);
-    if (!rule) return handler(request);
-    const limited = await enforceRateLimit(rule, clientIp(request.headers, trustedProxyHops()), new Date());
+    const limit = ruleFor(request.method, (await context.params).nextauth);
+    if (!limit || !hasCookie(request, limit.cookies)) return handler(request);
+    const limited = await enforceRateLimit(limit.rule, clientSubject(request.headers), new Date());
     if (limited.ok) return handler(request);
     // Plain text: a person coming back from GitHub sees this page.
     return new Response(limited.error.message, {

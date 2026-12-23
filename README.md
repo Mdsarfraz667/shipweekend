@@ -319,7 +319,7 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   counts private repositories with `read:user` is unverified; most likely it does not.
 - **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
 - **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
-  gate re-check, team updates, new tasks, the live routes and the webhook. Profile saves,
+  GitHub checks, team updates, new tasks, the live routes and the webhook. Profile saves,
   edits, search and public pages have none (see "Rate limits" below).
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
@@ -404,11 +404,12 @@ Security notes:
 
 | What | Limit | Counted per |
 |---|---|---|
-| Start a GitHub sign-in | 60 in 10 minutes | client address |
-| Return from GitHub (OAuth callback) | 60 in 10 minutes | client address |
+| Start a GitHub sign-in | 300 in 10 minutes | client address |
+| Return from GitHub (OAuth callback) | 300 in 10 minutes | client address |
 | Post an idea | 10 an hour | user |
 | Request to join | 20 an hour | user |
 | Re-check the GitHub gate | 10 an hour, and 60 seconds apart | user |
+| Other GitHub checks (opening "Post an idea", posting, joining with an old result) | 10 an hour, and 60 seconds apart after an error | user |
 | Post a team update | 30 an hour | user |
 | Add a team task | 60 an hour | user |
 | GitHub webhook deliveries | 300 a minute | client address |
@@ -423,7 +424,10 @@ in memory in each server process, so that polling costs no database write.
 
 **Before going live:** put the app behind a proxy that sets or appends `X-Forwarded-For`,
 make sure it cannot be reached around that proxy, and set `TRUSTED_PROXY_HOPS`. Otherwise
-the per-address limits can be avoided, or one visitor can use up everybody's.
+the per-address limits can be avoided, or one visitor can use up everybody's. With an invalid
+value the server prints an error at start-up and answers every request with 500; a wrong number shows only as `rate-limit` log lines
+("refusing calls", at most one per rule per minute). With several servers, keep their clocks in
+sync.
 
 Reasons and rejected options: `docs/DECISIONS.md` D-030. What is not limited:
 `docs/notes/22-rate-limiting.md`.

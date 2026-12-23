@@ -63,3 +63,38 @@ test("Continue with GitHub still goes to GitHub", async ({ page }) => {
 
   await expect(page).toHaveURL(/^https:\/\/github\.com\/login\/oauth\/authorize\?/, SLOW);
 });
+
+test("another website cannot spend the sign-in budget: browsers leave the Auth.js cookies out", async ({ page, db, baseURL }) => {
+  await page.route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>GitHub</h1>" }));
+  await page.goto("/signin");
+  await page.request.get("/api/auth/csrf");
+  await page.getByRole("button", { name: "Continue with GitHub" }).click();
+  await expect(page).toHaveURL(/^https:\/\/github\.com\//, SLOW);
+  const cookies = await page.context().cookies(baseURL);
+  for (const name of ["authjs.pkce.code_verifier", "authjs.csrf-token"]) {
+    expect(cookies.find((cookie) => cookie.name === name)?.sameSite).toBe("Lax");
+  }
+
+  // A page on another site: an image for the callback, then a form for the sign-in start.
+  const other = "http://other-site.test/";
+  await page.route(`${other}**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<img alt="" src="${baseURL}/api/auth/callback/github?code=x">
+        <form method="post" action="${baseURL}/api/auth/signin/github"><button>Go</button></form>`,
+    }),
+  );
+  const image = page.waitForRequest(/\/api\/auth\/callback\/github/);
+  await page.goto(other);
+  expect((await (await image).allHeaders()).cookie ?? "").not.toContain("authjs.");
+  const post = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/api/auth/signin/github"));
+  await page.getByRole("button", { name: "Go" }).click();
+  expect((await (await post).allHeaders()).cookie ?? "").not.toContain("authjs.");
+
+  // The real Auth.js refuses such a callback, and nothing was counted.
+  const callback = await page.request.fetch("/api/auth/callback/github?code=x", { maxRedirects: 0, headers: { cookie: "none=1" } });
+  expect(callback.status()).toBe(302);
+  expect(callback.headers().location).toContain("error=");
+  const { rows } = await db.query<{ n: string }>(`SELECT count(*) AS n FROM "RateLimit" WHERE "key" LIKE 'sign-in-callback:%'`);
+  expect(Number(rows[0].n)).toBe(0);
+});

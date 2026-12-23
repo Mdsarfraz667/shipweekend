@@ -19,10 +19,11 @@ const HOUR = 60 * MINUTE;
 const SIGN_IN_MESSAGE = "Too many sign-in attempts from your network.";
 
 export const RATE_LIMITS = {
-  // Per address. Many people can share one address (an event's Wi-Fi), so not too tight.
-  signInStart: { name: "sign-in-start", limit: 60, windowSeconds: 10 * MINUTE, onError: "allow", message: SIGN_IN_MESSAGE },
+  // Per address. 300: everybody at a venue of 200 to 300 people can start within the same ten
+  // minutes behind one address. Still only one GitHub sign-in every two seconds.
+  signInStart: { name: "sign-in-start", limit: 300, windowSeconds: 10 * MINUTE, onError: "allow", message: SIGN_IN_MESSAGE },
   /** Separate from the start: each callback makes our server call GitHub. */
-  signInCallback: { name: "sign-in-callback", limit: 60, windowSeconds: 10 * MINUTE, onError: "allow", message: SIGN_IN_MESSAGE },
+  signInCallback: { name: "sign-in-callback", limit: 300, windowSeconds: 10 * MINUTE, onError: "allow", message: SIGN_IN_MESSAGE },
   /** Development and Playwright only (hundreds of sign-ins from one address). Never used in production. */
   testSignIn: { name: "test-sign-in", limit: 3000, windowSeconds: 10 * MINUTE, onError: "allow", message: SIGN_IN_MESSAGE },
   /** Per address, high: GitHub does not send a refused delivery again by itself. */
@@ -64,6 +65,14 @@ export const RATE_LIMITS = {
     onError: "refuse",
     message: "You have re-checked your GitHub account many times.",
   },
+  /** Checks nobody asked for with the button: /ideas/new, posting and joining with an old result. */
+  gateCheck: {
+    name: "gate-check",
+    limit: 10,
+    windowSeconds: HOUR,
+    onError: "refuse",
+    message: "We have checked your GitHub account many times.",
+  },
   postUpdate: {
     name: "post-update",
     limit: 30,
@@ -84,5 +93,8 @@ export const RATE_LIMITS = {
 /** Ended windows deleted each time a new window starts. More than one, so the table shrinks. */
 export const RATE_LIMIT_CLEANUP_BATCH = 20;
 
-/** Most keys the in-memory limiter holds; past it the oldest are forgotten, so memory stays bounded. */
+/** Most keys one in-memory map holds; past it the oldest are forgotten, so memory stays bounded. */
 export const RATE_LIMIT_MEMORY_MAX_KEYS = 10_000;
+
+/** One log line per rule (refusing, or failing) in this time. */
+export const RATE_LIMIT_LOG_INTERVAL_MS = 60_000;

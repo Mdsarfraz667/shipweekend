@@ -1,7 +1,6 @@
-import { githubWebhookSecret, trustedProxyHops } from "@/config/env";
+import { githubWebhookSecret } from "@/config/env";
 import { RATE_LIMITS } from "@/config/rate-limits";
 import { WEBHOOK_LIMITS } from "@/config/webhooks";
-import { clientIp } from "@/lib/client-ip";
 import {
   isValidDeliveryId,
   parseGithubDelivery,
@@ -11,8 +10,8 @@ import {
 import { createLogger, type Logger } from "@/lib/logger";
 import { readBodyCapped } from "@/lib/read-body";
 import { requestIdOf } from "@/lib/request-id";
+import { clientSubject } from "@/server/rate-limit/client-subject";
 import { enforceRateLimit, retryAfterHeader } from "@/server/rate-limit/guard";
-import { createRefusalLog } from "@/server/rate-limit/refusal-log";
 import { recordRepoEvent } from "@/server/services/repo-events";
 
 /*
@@ -36,21 +35,11 @@ function refuse(log: Logger, status: number, error: string, why: { reason: strin
 
 const noContent = (): Response => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 
-const logRefusal = createRefusalLog();
-
-/** The 429 answer when this address sent too much. Not one log line each: see refusal-log.ts. */
-async function refuseTooMany(request: Request, log: Logger): Promise<Response | null> {
-  const [address, now] = [clientIp(request.headers, trustedProxyHops()), new Date()];
-  const check = await enforceRateLimit(RATE_LIMITS.webhook, address, now);
-  if (check.ok) return null;
-  await logRefusal(log, RATE_LIMITS.webhook, address, now);
-  return reply(429, { error: "Too many requests." }, retryAfterHeader(check));
-}
-
 export async function POST(request: Request): Promise<Response> {
   const log = createLogger("webhook", { requestId: requestIdOf(request) });
-  const limited = await refuseTooMany(request, log);
-  if (limited) return limited;
+  // The guard logs refusals, at most once a minute: a line for each would be the flood itself.
+  const limited = await enforceRateLimit(RATE_LIMITS.webhook, clientSubject(request.headers), new Date());
+  if (!limited.ok) return reply(429, { error: "Too many requests." }, retryAfterHeader(limited));
 
   const secret = githubWebhookSecret();
   if (!secret) {

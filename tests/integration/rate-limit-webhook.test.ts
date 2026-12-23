@@ -6,6 +6,7 @@ import { signGithubPayload } from "@/lib/github-webhook";
 import * as readBody from "@/lib/read-body";
 import { rateLimitKey } from "@/lib/rate-limit";
 import { db } from "@/server/db";
+import { addressSubject } from "@/server/rate-limit/client-subject";
 import { resetDb } from "../setup/reset-db";
 
 const SECRET = "integration-secret-not-real-0000";
@@ -30,7 +31,7 @@ function delivery(ip: string, signature = signGithubPayload(BODY, SECRET)): Requ
 async function useUpBudget(ip: string): Promise<void> {
   const { webhook } = RATE_LIMITS;
   await db.rateLimit.create({
-    data: { key: rateLimitKey(webhook, ip), count: webhook.limit, expiresAt: new Date(Date.now() + webhook.windowSeconds * 1000) },
+    data: { key: rateLimitKey(webhook, addressSubject(ip)), count: webhook.limit, expiresAt: new Date(Date.now() + webhook.windowSeconds * 1000) },
   });
 }
 
@@ -79,21 +80,24 @@ describe("POST /api/webhooks/github rate limit", () => {
     expect((await POST(delivery(`${randomUUID()}, 9.9.9.9, ${FLOODER}`))).status).toBe(429);
   });
 
-  it("logs one line per address for many refusals, without the address", async () => {
-    const [first, second] = ["203.0.113.21", "203.0.113.22"];
-    await useUpBudget(first);
-    await useUpBudget(second);
-    const warn = vi.mocked(console.warn);
+  it("logs one line for many refusals, with the rule and without the address", async () => {
+    await useUpBudget(FLOODER);
+    await useUpBudget("203.0.113.8");
     vi.stubEnv("NODE_ENV", "production");
 
-    for (let i = 0; i < 5; i++) for (const ip of [first, second]) expect((await POST(delivery(ip))).status).toBe(429);
+    for (let i = 0; i < 5; i++) for (const ip of [FLOODER, "203.0.113.8"]) expect((await POST(delivery(ip))).status).toBe(429);
 
-    const lines = warn.mock.calls.map(([line]) => String(line));
-    const fields = lines.map((line) => JSON.parse(line).fields as { rule: string; keyTag: string });
-    expect(fields).toMatchObject([{ rule: "webhook" }, { rule: "webhook" }]);
-    expect(new Set(fields.map(({ keyTag }) => keyTag)).size).toBe(2);
-    for (const { keyTag } of fields) expect(keyTag).toMatch(/^[0-9a-f]{8}$/);
+    const lines = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+      { scope: "rate-limit", message: "refusing calls", fields: { rule: "webhook", limit: RATE_LIMITS.webhook.limit } },
+    ]);
     expect(lines.join()).not.toContain("203.0.113");
+  });
+
+  it("stores no address", async () => {
+    await POST(delivery(FLOODER));
+    const [row] = await db.rateLimit.findMany();
+    expect(row?.key).toMatch(/^webhook:[0-9a-f]{32}$/);
   });
 
   it("runs before the check for a missing secret, which logs a line per request", async () => {

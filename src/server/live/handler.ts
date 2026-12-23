@@ -15,11 +15,13 @@ const log = createLogger("live");
 
 export type LiveRouteContext = { params: Promise<{ id: string }> };
 
+type ViewerRateLimiters = Record<LiveViewerSlot["kind"], RateLimiter>;
+
 export type TeamVersionHandlerOptions = {
   /** Injected in tests to count or fail checks. */
   loadVersion?: LoadVersion;
   /** Injected in tests; the app has one per server process. */
-  rateLimiter?: RateLimiter;
+  rateLimiters?: ViewerRateLimiters;
 };
 
 export type TeamLiveHandlerOptions = TeamVersionHandlerOptions & {
@@ -43,8 +45,11 @@ const STREAM_HEADERS = {
 /** Open streams of this server process. Not shared between processes (D-029). */
 const processLimiter = createStreamLimiter();
 
-/** Requests per minute to both routes, also per process: a poll must not cost a write (D-030). */
-const processRateLimiter = createMemoryRateLimiter();
+/**
+ * Requests per minute to both routes, also per process: a poll must not cost a write (D-030).
+ * Two maps, so a client with thousands of addresses cannot push out signed-in users' counters.
+ */
+const processRateLimiters: ViewerRateLimiters = { user: createMemoryRateLimiter(), address: createMemoryRateLimiter() };
 
 const STREAM_RULES = { user: RATE_LIMITS.liveStreamUser, address: RATE_LIMITS.liveStreamAddress };
 const POLL_RULES = { user: RATE_LIMITS.livePollUser, address: RATE_LIMITS.livePollAddress };
@@ -85,9 +90,9 @@ async function readVersion(teamId: string, loadVersion: LoadVersion): Promise<st
 async function refuseTooMany(
   viewer: LiveViewerSlot,
   rules: Record<LiveViewerSlot["kind"], RateLimitRule>,
-  rateLimiter: RateLimiter,
+  rateLimiters: ViewerRateLimiters,
 ): Promise<Response | null> {
-  const check = await enforceRateLimit(rules[viewer.kind], viewer.key, new Date(), rateLimiter);
+  const check = await enforceRateLimit(rules[viewer.kind], viewer.key, new Date(), rateLimiters[viewer.kind]);
   return check.ok ? null : errorAnswer(429, "Too many requests.", retryAfterHeader(check));
 }
 
@@ -108,14 +113,14 @@ function takeSlot(viewer: LiveViewerSlot, limiter: StreamLimiter): (() => void) 
  */
 export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): LiveRouteHandler {
   const { limits = LIVE_STREAM_LIMITS, loadVersion = getTeamLiveVersion } = options;
-  const { limiter = processLimiter, rateLimiter = processRateLimiter } = options;
+  const { limiter = processLimiter, rateLimiters = processRateLimiters } = options;
 
   return async function GET(request, context) {
     const teamId = await readTeamId(context);
     if (teamId === null) return errorAnswer(404, "Team not found.");
     // Both limits come before the query, so a client over them costs no database work.
     const viewer = await liveViewerSlot(request);
-    const refused = await refuseTooMany(viewer, STREAM_RULES, rateLimiter);
+    const refused = await refuseTooMany(viewer, STREAM_RULES, rateLimiters);
     if (refused) return refused;
     // Next.js answers HEAD through GET and never reads the body: no stream and no slot for it.
     if (request.method === "HEAD") {
@@ -152,12 +157,12 @@ export function createTeamLiveHandler(options: TeamLiveHandlerOptions = {}): Liv
  * whose stream keeps being cut off or is over the cap.
  */
 export function createTeamVersionHandler(options: TeamVersionHandlerOptions = {}): LiveRouteHandler {
-  const { loadVersion = getTeamLiveVersion, rateLimiter = processRateLimiter } = options;
+  const { loadVersion = getTeamLiveVersion, rateLimiters = processRateLimiters } = options;
 
   return async function GET(request, context) {
     const teamId = await readTeamId(context);
     if (teamId === null) return errorAnswer(404, "Team not found.");
-    const refused = await refuseTooMany(await liveViewerSlot(request), POLL_RULES, rateLimiter);
+    const refused = await refuseTooMany(await liveViewerSlot(request), POLL_RULES, rateLimiters);
     if (refused) return refused;
     const version = await readVersion(teamId, loadVersion);
     return version instanceof Response ? version : Response.json({ version }, { headers: HEADERS_NO_STORE });

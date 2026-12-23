@@ -43,10 +43,12 @@ describe("posting ideas", () => {
   });
 
   it("runs before the gate asks GitHub", async () => {
-    const ana = await createUser({ gate: "ERROR" });
-    const github = fakeGithub({ ok: false, reason: "down" });
-    for (let i = 0; i <= limit; i++) await createIdea(ana.id, idea, testDeps({ github }));
-    expect(github.calls).toHaveLength(limit);
+    const ana = await createUser({ gate: "UNCHECKED" });
+    const github = fakeGithub();
+    for (let i = 0; i < limit; i++) await createIdea(ana.id, { ...idea, stack: ["go"] }, testDeps());
+    await db.user.update({ where: { id: ana.id }, data: { gateStatus: "UNCHECKED" } });
+    expect(await createIdea(ana.id, idea, testDeps({ github }))).toMatchObject({ error: { code: "RATE_LIMITED" } });
+    expect(github.calls).toHaveLength(0);
   });
 
   it("refuses and creates nothing when the limiter's table is unavailable", async () => {
@@ -65,7 +67,7 @@ describe("posting ideas", () => {
 });
 
 describe("join requests", () => {
-  const { limit } = RATE_LIMITS.joinRequest;
+  const { limit, windowSeconds } = RATE_LIMITS.joinRequest;
 
   it("refuses the call after the limit, sends nothing, and leaves other users alone", async () => {
     const owner = await createUser();
@@ -78,7 +80,11 @@ describe("join requests", () => {
 
     const refused = await requestToJoin(ana.id, { ideaId: other.id, roleSlotId: otherSlots[0]!.id }, testDeps());
 
-    expect(refused).toMatchObject({ ok: false, error: { code: "RATE_LIMITED" } });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: "RATE_LIMITED", message: expect.stringMatching(/Please try again in 1 hour\.$/) },
+      retryAfterSeconds: windowSeconds,
+    });
     expect(await db.joinRequest.count({ where: { ideaId: other.id } })).toBe(0);
     expect(await db.notification.count({ where: { ideaId: other.id } })).toBe(0);
     expect(await requestToJoin(ben.id, input, testDeps())).toMatchObject({ ok: true });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RATE_LIMIT_CLEANUP_BATCH, RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
 import { db } from "@/server/db";
+import { blockedKeys } from "@/server/rate-limit/blocked-keys";
 import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { postgresRateLimiter, type RateLimiter } from "@/server/rate-limit/limiter";
 import { resetDb } from "../setup/reset-db";
@@ -54,11 +55,22 @@ describe("postgresRateLimiter", () => {
     expect((await hit("b")).allowed).toBe(true);
   });
 
-  it("does not write anything for a refused call", async () => {
-    await hitTimes(5, "k");
-    const before = await db.$queryRaw`SELECT xmin::text, * FROM "RateLimit"`;
-    await hitTimes(3, "k", 10);
-    expect(await db.$queryRaw`SELECT xmin::text, * FROM "RateLimit"`).toEqual(before);
+  it("asks the database once per full window; later refusals do not touch the row", async () => {
+    await hitTimes(6, "k");
+    // xmax changes when a statement locks the row, which the first refused call did.
+    const before = await db.$queryRaw`SELECT xmin::text, xmax::text, * FROM "RateLimit"`;
+    expect(await hitTimes(3, "k", 10)).toEqual([false, false, false]);
+    expect(await db.$queryRaw`SELECT xmin::text, xmax::text, * FROM "RateLimit"`).toEqual(before);
+
+    await db.rateLimit.deleteMany();
+    expect(await hit("k", 20)).toEqual({ allowed: false, retryAfterSeconds: 40 });
+    expect((await hit("k", 60)).allowed).toBe(true);
+  });
+
+  it("another server's refusal does not depend on this one's memory", async () => {
+    await hitTimes(6, "k");
+    blockedKeys.clear();
+    expect(await hit("k", 20)).toEqual({ allowed: false, retryAfterSeconds: 40 });
   });
 
   it("deletes ended windows, a batch at a time, when a new window starts", async () => {
@@ -104,7 +116,7 @@ describe("enforceRateLimit", () => {
 
   it("user actions refuse and public doors stay open when the limiter is broken", () => {
     const refuse = Object.values(RATE_LIMITS).filter((rule) => rule.onError === "refuse").map((rule) => rule.name);
-    const { addTask, gateRecheck, joinRequest, postIdea, postUpdate } = RATE_LIMITS;
-    expect(refuse.sort()).toEqual([addTask, gateRecheck, joinRequest, postIdea, postUpdate].map((rule) => rule.name).sort());
+    const { addTask, gateCheck, gateRecheck, joinRequest, postIdea, postUpdate } = RATE_LIMITS;
+    expect(refuse.sort()).toEqual([addTask, gateCheck, gateRecheck, joinRequest, postIdea, postUpdate].map((rule) => rule.name).sort());
   });
 });

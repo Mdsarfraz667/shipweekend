@@ -27,6 +27,8 @@ It contains, in plain text:
 | `Team.chatUrl` | Private invite link, shown to members only |
 | `JoinRequest.message`, `ParticipationConfirmation.tookPart` | Private messages, and who said whom took part |
 
+`RateLimit.key` holds user ids and a keyed hash (HMAC) of client addresses, no address itself.
+
 So **never** put a dump in the git repository, CI artifacts, a public or shared bucket, chat,
 email, or an unencrypted laptop folder. Store it encrypted, in a different account or
 provider from the database, readable by the few people who may restore. Never load a

@@ -42,12 +42,12 @@ describe("trustedProxyHops", () => {
     ["", 1],
     ["1", 1],
     ["2", 2],
-    ["0", 1],
-    ["-1", 1],
-    ["1.5", 1],
-    ["99", 1],
-    ["many", 1],
+    [" 10 ", 10],
   ])("%j → %i", (value, hops) => {
     expect(trustedProxyHops({ TRUSTED_PROXY_HOPS: value })).toBe(hops);
+  });
+
+  it.each(["0", "-1", "1.5", "11", "99", "two"])("%j is refused, not replaced by the default", (value) => {
+    expect(() => trustedProxyHops({ TRUSTED_PROXY_HOPS: value })).toThrow(/TRUSTED_PROXY_HOPS must be a whole number from 1 to 10/);
   });
 });

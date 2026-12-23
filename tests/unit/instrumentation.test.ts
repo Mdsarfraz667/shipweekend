@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { onRequestError } from "@/instrumentation";
+import { onRequestError, register } from "@/instrumentation";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe("register", () => {
+  it("fails at start-up when TRUSTED_PROXY_HOPS is invalid", () => {
+    expect(() => register()).not.toThrow();
+    vi.stubEnv("TRUSTED_PROXY_HOPS", "two");
+    expect(() => register()).toThrow(/TRUSTED_PROXY_HOPS/);
+  });
 });
 
 describe("onRequestError", () => {

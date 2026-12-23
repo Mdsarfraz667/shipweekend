@@ -1,11 +1,10 @@
 import "server-only";
 import { RATE_LIMIT_CLEANUP_BATCH, type RateLimitRule } from "@/config/rate-limits";
 import { secondsUntil } from "@/lib/rate-limit";
-import { createLogger } from "@/lib/logger";
 import { db } from "@/server/db";
 import { describeDbError } from "@/server/db-error";
-
-const log = createLogger("rate-limit");
+import { blockedKeys } from "./blocked-keys";
+import { ruleLog } from "./rule-log";
 
 export type RateLimitDecision = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
@@ -28,21 +27,27 @@ async function deleteEndedWindows(now: Date): Promise<void> {
         ORDER BY "expiresAt" LIMIT ${RATE_LIMIT_CLEANUP_BATCH} FOR UPDATE SKIP LOCKED
       )`;
   } catch (error) {
-    log.error("could not delete old rows", describeDbError(error));
+    ruleLog.write("error", "could not delete old rows", "all", describeDbError(error));
   }
 }
 
 /**
  * Fixed window per key, starting at the key's first call. The decision is one statement:
  * `hit` inserts, counts up or restarts the row under PostgreSQL's row lock, and returns
- * nothing when the window is full, so a refused call writes nothing. The second SELECT
- * only reads when that full window ends.
+ * nothing when the window is full. The second SELECT only reads when that full window ends.
+ *
+ * A refused call changes no value but is not free: ON CONFLICT DO UPDATE locks the row even
+ * when its WHERE is false. So each process remembers refused keys (blocked-keys.ts) and asks
+ * the database only once per full window.
  *
  * Times go in as UTC text cast to `timestamp`, which ignores the session time zone. (With
  * `timestamptz` columns the pg adapter shifts values when that zone is not UTC.)
  */
 export const postgresRateLimiter: RateLimiter = {
   async limit(key, rule, now) {
+    const secondsLeft = blockedKeys.secondsLeft(key, now);
+    if (secondsLeft !== null) return { allowed: false, retryAfterSeconds: secondsLeft };
+
     const nowIso = now.toISOString();
     const newEndIso = new Date(now.getTime() + rule.windowSeconds * 1000).toISOString();
     const [row] = await db.$queryRaw<WindowRow[]>`
@@ -63,6 +68,7 @@ export const postgresRateLimiter: RateLimiter = {
     // statement started. It ends within one full window.
     if (!row) return { allowed: false, retryAfterSeconds: rule.windowSeconds };
     if (!row.allowed) {
+      blockedKeys.block(key, row.expiresAt);
       return { allowed: false, retryAfterSeconds: Math.min(secondsUntil(row.expiresAt, now), rule.windowSeconds) };
     }
     // Only a new window can add a row, so cleaning up here keeps the table small.

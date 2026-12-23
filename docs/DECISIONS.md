@@ -595,85 +595,112 @@ on a real host that cuts connections.
 
 ## D-030 Rate limits: a fixed window per key, in PostgreSQL, and in memory for the live page
 
-Sign-in, posting ideas, join requests, the gate re-check, team updates and tasks, the webhook
-and the live routes are limited. The audit of every entry point is in
+Sign-in, posting ideas, join requests, GitHub checks, team updates and tasks, the webhook and
+the live routes are limited. The audit of every entry point is in
 `docs/notes/22-rate-limiting.md`.
 
 - **Store: one PostgreSQL table** (`RateLimit`: key, count, expiresAt; migration
   `20261224010000_rate_limit`). It is the only shared store the app has, so the limits hold
-  across several instances and on serverless hosts. The decision is one
-  `INSERT … ON CONFLICT DO UPDATE … WHERE … RETURNING` statement; PostgreSQL's row lock
-  makes it atomic. A refused call writes nothing.
-- **Window: fixed, starting at the key's first call.** One row per key and one simple rule
-  to explain. Its weakness: a client that waits for the edge can make up to twice the limit
-  in a short time. The limits are set to stop loops, not to share capacity exactly, so that
-  is acceptable. A sliding window needs one row per call, or two counters and an estimate.
+  across several instances and on serverless hosts. The decision is one `INSERT … ON CONFLICT
+  DO UPDATE … WHERE … RETURNING` statement; PostgreSQL's row lock makes it atomic.
+- **A refused call is not free in PostgreSQL**: `ON CONFLICT DO UPDATE` locks the row even when
+  its `WHERE` is false. So each process remembers up to 10,000 refused keys until their window
+  ends and asks the database once per full window: a flood from a refused key costs no
+  connection. The database still makes every first decision, so the shared limit is unchanged.
+  Deleting a row by hand does not unblock a key in a running process; a restart does.
+- **Window: fixed, starting at the key's first call.** One row per key and one simple rule to
+  explain. Its weakness: a client that waits for the edge can make up to twice the limit in a
+  short time. The limits are set to stop loops, not to share capacity exactly, so that is
+  acceptable. A sliding window needs one row per call, or two counters and an estimate.
 - **Clean-up:** when a call starts a new window (the only time a row can be added), up to 20
   ended windows are deleted through the `expiresAt` index with `SKIP LOCKED`. No scheduler.
-- **Numbers** (`src/config/rate-limits.ts`): sign-in start 60 and callback 60 per 10
-  minutes per address, because an event's Wi-Fi can put many people behind one address;
-  ideas 10, join requests 20, gate re-checks 10, team updates 30 and tasks 60 per hour per
-  user (a team may type in its whole plan at once); webhook 300 per minute per address.
+- **Numbers** (`src/config/rate-limits.ts`): sign-in start 300 and callback 300 per 10 minutes
+  per address. At an event, 200 to 300 people can start in the same ten minutes behind one
+  address; 60 would have locked most of them out. 300 is still only one GitHub sign-in every
+  two seconds; ideas 10, join requests 20, gate re-checks 10, other GitHub checks 10, team
+  updates 30 and tasks 60 per hour per user (a team may type in its whole plan at once);
+  webhook 300 per minute per address.
 - **Where.** Per-user limits are in the services: after the session check, so signed-out
-  traffic cannot use up a user's budget; after validation, so typing mistakes cost nothing;
-  and before the gate, which may call GitHub. The re-check keeps its cooldown. The cooldown
-  reads and then writes, so parallel clicks can pass it; the new limit is atomic.
-  Team updates and tasks check membership first, so strangers are refused without a write.
-- **The live page counts in memory** (`createMemoryRateLimiter`, the same interface and
-  guard). Opening a stream: 30 per minute per user, 150 per address. Polling: 60 per minute
-  per user, 300 per address. Both are checked before the query and before a stream slot is
-  taken. A streaming page opens about 1.2 streams a minute and a polling page asks 6 times.
-  In PostgreSQL that would add 1.2 or 6 writes a minute for each open page, about 100 a
-  second for 1,000 polling pages. The check would then cost more than the one small read it
-  protects. In memory it adds no database work. The limits leave room for 8 polling windows
-  of one user and 40 pages behind one address, even at the fastest the client ever asks.
-  Memory is bounded: ended windows are dropped, and past 10,000 keys the oldest goes first.
-  **It does not protect** against load spread over instances: each process counts for itself,
-  so the real limit is multiplied by their number, and on a serverless host it may hardly
-  apply. A restart clears it. A client with more than 10,000 addresses can push others' counts
-  out. That is acceptable for a cheap read; the limits that guard writes and calls to GitHub
-  stay in PostgreSQL.
-- **Sign-in has two doors.** The forms call Auth.js inside the server action, and
-  `/api/auth/*` calls it over HTTP. Both use the same rules, so going around the form does
-  not help. The test sign-in has its own rule (3000 per 10 minutes). It is used only while
-  `isTestLoginEnabled()` is true, which is never in production. There is no switch that
-  turns rate limiting off.
-- **Webhook: per address, before anything else**, also before the body is read. Only the
-  first refusal per address per minute is logged: a line per refused request is the flood the
-  limit exists to stop. That memory is per process. There is no limit shared by all senders, because anyone could use it up and lock GitHub out. GitHub does not send a failed
-  delivery again by itself, so the number is high.
+  traffic cannot use up a user's budget; after validation, so typing mistakes cost nothing; and
+  before the gate, which may call GitHub. The re-check keeps its cooldown. The cooldown reads
+  and then writes, so parallel clicks can pass it; the new limit is atomic. Team updates and
+  tasks check membership first, so strangers are refused without a write.
+- **GitHub checks nobody asked for with the button** (`gate-check`). `/ideas/new`, posting and
+  joining check the gate too when the stored result is old. A stored ERROR was never reused, so
+  every load of `/ideas/new` called GitHub again. Now an ERROR is reused for 60 seconds, and
+  `checkGate` spends a budget of 10 an hour before it asks GitHub, so parallel requests stop
+  too. It is not the button's budget: loading pages must not use that up. The check after
+  sign-in is forced and has only the sign-in limits.
+- **The live page counts in memory** (`createMemoryRateLimiter`, the same interface and guard).
+  Opening a stream: 30 per minute per user, 150 per address. Polling: 60 per minute per user,
+  300 per address. Both are checked before the query and before a stream slot is taken. A
+  streaming page opens about 1.2 streams a minute and a polling page asks 6 times. In
+  PostgreSQL that would add 1.2 or 6 writes a minute for each open page, about 100 a second for
+  1,000 polling pages. The check would then cost more than the one small read it protects. In
+  memory it adds no database work. The limits leave room for 8 polling windows of one user and
+  40 pages behind one address, even at the fastest the client ever asks. Memory is bounded:
+  ended windows are dropped, and past 10,000 keys the oldest goes first. Users and addresses
+  have separate maps, so signed-out traffic cannot push out a signed-in user's counter. **It
+  does not protect** against load spread over instances: each process counts for itself, so the
+  real limit is multiplied by their number, and on a serverless host it may hardly apply. A
+  restart clears it. A client with more than 10,000 addresses (one IPv6 /48 has 65,536 /64
+  networks) can push out the counts of other signed-out viewers. That is acceptable for a cheap
+  read; the limits that guard writes and calls to GitHub stay in PostgreSQL.
+- **Sign-in has two doors.** The forms call Auth.js inside the server action, and `/api/auth/*`
+  calls it over HTTP. Both use the same rules, so going around the form does not help. The test
+  sign-in has its own rule (3000 per 10 minutes). It is used only while `isTestLoginEnabled()`
+  is true, which is never in production. There is no switch that turns rate limiting off.
+- **Only sign-in requests with the cookie Auth.js needs are counted**: PKCE for the callback,
+  CSRF for the start. Otherwise any website could hold 60 images of our callback address and
+  use up the budget of everybody behind its visitor's address. The cookies are `SameSite=Lax`
+  (@auth/core 0.41, checked in a browser test), so images and forms on other sites do not carry
+  them. Without them Auth.js refuses before it calls GitHub or the database. The price: these
+  refused requests are not limited, and Auth.js logs a line for each. Limit them at the host.
+- **Webhook: per address, before anything else**, also before the body is read. There is no
+  limit shared by all senders, because anyone could use it up and lock GitHub out. GitHub does
+  not send a failed delivery again by itself, so the number is high.
 - **Client address:** the last `TRUSTED_PROXY_HOPS` entries of `X-Forwarded-For` (default 1)
-  were written by our own proxies, and the first of those is the client. Anything before
-  them was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes
-  the app can only be reached through that proxy.** Next.js fills the header from the socket
-  only when it is missing, so a client that connects directly can write any address.
-- **Log lines hold no address and no user id.** They name the rule, and a refused webhook also
-  carries `keyTag`: 8 characters of an HMAC with a random key made at start-up. It tells two
-  senders apart in one process's log. It cannot be turned back into an address by trying all
-  of them, and it changes on restart. A plain hash could be: there are only 4 billion IPv4
-  addresses.
+  were written by our own proxies, and the first of those is the client. Anything before them
+  was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes the app
+  can only be reached through that proxy.** Next.js fills the header from the socket only when
+  it is missing, so a client that connects directly can write any address. Too few hops, or a
+  proxy that sets no header, makes all visitors share one budget. An invalid value is an error at start-up instead of quietly
+  meaning 1: Next.js keeps the process running but answers 500 to everything, `/health/live`
+  included, so the host sees a failed deploy; a valid but wrong number cannot be detected
+  and shows only in the log.
+- **Addresses are stored as an HMAC**, so neither the table nor a backup holds one. The key is
+  derived from `AUTH_SECRET` (HKDF, with its own info string). A plain hash would not help: all
+  4 billion IPv4 addresses can be tried. Changing `AUTH_SECRET` gives every address a new,
+  empty window; the old rows end and are deleted as usual.
+- **Log lines** name the rule only, never an address or a user id: "refusing calls" (`warn`)
+  and "check failed" (`error`), at most one of each per rule per minute and process, with the
+  number left out (`skipped`). A line per request would be the flood itself. An operator who
+  sees `sign-in-start` refusing on a quiet day should check `TRUSTED_PROXY_HOPS` first.
 - **`/health` and `/health/live` are not limited.** `/health/live` does no work. All `/health`
-  probes share one query, so a flood holds one connection and logs one line a minute (D-031).
-  A counter in PostgreSQL would cost more than that `SELECT 1` and fail with the database it
+  probes share one query, so a flood holds one connection and logs one line a minute (D-031). A
+  counter in PostgreSQL would cost more than that `SELECT 1` and fail with the database it
   reports on. Any limit could also answer a load balancer with 429, which it reads as "this
-  instance is down": a stranger sharing or faking its address could take the app offline.
-  Limit these at the host if needed, or keep them off the public network.
-- **When the limiter fails** (always logged, with the Prisma code and SQLSTATE). A timeout
-  counts as a failure too: 5 seconds for the row lock, 12 for the statement or a connection
-  (D-031): sign-in, the webhook and the live routes stay
-  open. OAuth and the signature still protect sign-in and the webhook, and closing them would
-  lock everybody out or lose deliveries. An open team page must keep updating. Ideas, join
-  requests, re-checks, updates and tasks are refused with a general message: they need the
-  same database, and they write rows or call GitHub.
+  instance is down": a stranger sharing or faking its address could take the app offline. Limit
+  these at the host if needed, or keep them off the public network.
+- **When the limiter fails** (logged with the Prisma code and SQLSTATE). A timeout counts as a
+  failure too: 5 seconds for the row lock, 12 for the statement or a connection (D-031):
+  sign-in, the webhook and the live routes stay open. OAuth and the signature still protect
+  sign-in and the webhook, and closing them would lock everybody out or lose deliveries. An
+  open team page must keep updating. Ideas, join requests, re-checks, updates and tasks are
+  refused with a general message: they need the same database, and they write rows or call
+  GitHub.
 
-Rejected: counters in process memory for everything (each instance counts alone and forgets
-on restart); Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does not run
-for `/api`, does not know the user, and would add a query to every page); an environment flag to switch limits off for tests (it could be switched on in production).
+Rejected: counters in process memory for everything (each instance counts alone and forgets on
+restart); Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does
+not run for `/api`, does not know the user, and would add a query to every page); an
+environment flag to switch limits off for tests (it could be switched on in production).
 
-Known limits: except on the live routes, every counted call costs one small database write,
-and calls with the same key wait for each other's row lock. A large
-flood must be stopped at the host or CDN. Addresses are stored as plain text until a later
-call deletes the ended row. While the database hangs, a call can wait up to 12 seconds for the
+Known limits: except on the live routes, every counted call costs one small database write, and
+calls with the same key wait for each other's row lock. A large flood must be stopped at the
+host or CDN. Ended rows stay until a later call starts a new window, on a quiet site for a long
+time; they hold user ids and address HMACs. Window ends come from each app server's clock, so
+with several servers those clocks must agree (NTP); a server that is a minute off ends windows
+a minute early or late. While the database hangs, a call can wait up to 12 seconds for the
 limiter before the rule above applies, and then wait again for its own query. GitHub gives up
 on a delivery after 10 seconds, so that delivery is lost until someone sends it again.
 

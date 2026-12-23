@@ -46,6 +46,7 @@ database. The only limit of any kind was the 60-second cooldown on the gate re-c
 | `POST /api/webhooks/github` | 1 MB body cap, HMAC signature | Unlimited bodies up to 1 MB, each read into memory and hashed, plus one log line each | Limit per IP before the body is read |
 | `GET /api/teams/[id]/live` | Each stream closes after 5 minutes | Open thousands of streams, one query every 3 s each | A cap on open streams, not a rate (separate branch) |
 | `GET /ideas?q=…` | 80 characters, 5 words, 100 per filter value | Unlimited unindexed `ILIKE` scans (one count and one list query per request) | Limit at the host/CDN, or per IP later |
+| `/ideas/new` (missed in the first audit, found in review) | Auth; a PASSED or FAILED result is reused for 24 h, an ERROR never | Each load with a stored ERROR calls GitHub (up to 10 s), writes the user and logs a line; parallel loads all go through | Reuse an ERROR briefly and limit per user |
 | `/demos`, `/`, `/ideas/[id]`, `/teams/[id]`, `/u/[username]` | Page size | Several indexed queries per request | Limit at the host/CDN |
 | `/_next/image` | Only `avatars.githubusercontent.com` | Make the server resize many different avatars | Limit at the host/CDN |
 | `GET /health`, `GET /health/live` (added after the audit, D-031) | One shared `SELECT 1`, 2 s answer, one log line per minute; `live` does no work | Cheap requests only | None in the app |
@@ -61,9 +62,9 @@ same protection as in the table above.
 
 | Entry point | Limit | Key | Response when limited |
 |---|---|---|---|
-| `signInWithGithub` action | 60 per 10 min | address (`sign-in-start`) | Message (`role="alert"`) |
-| `POST /api/auth/signin/*` | the same budget | address (`sign-in-start`) | 429, plain text |
-| `/api/auth/callback/github` | 60 per 10 min | address (`sign-in-callback`) | 429, plain text |
+| `signInWithGithub` action | 300 per 10 min | address (`sign-in-start`) | Message (`role="alert"`) |
+| `POST /api/auth/signin/*` | the same budget, only with the CSRF cookie | address (`sign-in-start`) | 429, plain text |
+| `/api/auth/callback/github` | 300 per 10 min, only with the PKCE cookie | address (`sign-in-callback`) | 429, plain text |
 | `testSignIn` action, `POST /api/auth/callback/test-login` | 3000 per 10 min, development only | address (`test-sign-in`) | Message; 429 |
 | Sign-out | unchanged | — | — |
 | `/session`, `/csrf`, `/providers`, `/error`, `GET /signin` | unchanged | — | — |
@@ -92,6 +93,7 @@ same protection as in the table above.
 | `GET /api/teams/[id]/live` | 30 per min per user, 150 per min per address, in memory per process; plus the cap on open streams (D-029) | user or address (`live-stream-*`) | 429, JSON; the page polls after three tries |
 | `GET /api/teams/[id]/live/version` (added after the audit, D-029) | 60 per min per user, 300 per min per address, in memory per process | user or address (`live-poll-*`) | 429, JSON; the page waits for its next poll |
 | `GET /health`, `GET /health/live` | none, on purpose | — | — |
+| `/ideas/new`, and posting or joining with an old gate result | an ERROR is reused for 60 s; 10 GitHub checks per hour | user (`gate-check`) | Notice on the page; message in the forms |
 | `/ideas?q=…`, `/demos`, `/` and the detail pages | unchanged | — | — |
 | `/_next/image`, `/dev/gate-preview` | unchanged | — | — |
 
@@ -105,4 +107,6 @@ same protection as in the table above.
   balancer drop a healthy instance (D-030).
 - **The live routes across several instances.** Their counters are per process, so the real
   limit is multiplied by the number of instances. D-030 says why that is acceptable.
+- **Sign-in requests without the Auth.js cookie.** Auth.js refuses them before it calls GitHub;
+  counting them would let any website lock out its visitors' networks (D-030).
 - **A flood from many addresses.** Limits per address cannot stop it. That is the host's job.

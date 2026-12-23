@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
 import { rateLimitKey } from "@/lib/rate-limit";
 import { db } from "@/server/db";
+import { addressSubject } from "@/server/rate-limit/client-subject";
 import { resetDb } from "../setup/reset-db";
 
 const mocks = vi.hoisted(() => ({
@@ -25,15 +26,18 @@ import { signInWithGithub, testSignIn } from "@/server/auth/actions";
 const ANA = "203.0.113.7";
 const BEN = "203.0.113.8";
 
-function call(method: "GET" | "POST", path: string, ip: string): Promise<Response> {
-  const request = new Request(`http://localhost/api/auth/${path}`, { method, headers: { "x-forwarded-for": ip } });
+const PKCE = "authjs.pkce.code_verifier=x";
+const CSRF = "authjs.csrf-token=x";
+
+function call(method: "GET" | "POST", path: string, ip: string, cookie = ""): Promise<Response> {
+  const request = new Request(`http://localhost/api/auth/${path}`, { method, headers: { "x-forwarded-for": ip, cookie } });
   const context = { params: Promise.resolve({ nextauth: path.split("/") }) };
   return (method === "GET" ? GET : POST)(request as never, context);
 }
 
 async function useUpBudget(rule: RateLimitRule, ip: string): Promise<void> {
   await db.rateLimit.create({
-    data: { key: rateLimitKey(rule, ip), count: rule.limit, expiresAt: new Date(Date.now() + rule.windowSeconds * 1000) },
+    data: { key: rateLimitKey(rule, addressSubject(ip)), count: rule.limit, expiresAt: new Date(Date.now() + rule.windowSeconds * 1000) },
   });
 }
 
@@ -54,19 +58,33 @@ beforeEach(async () => {
 
 describe("/api/auth route", () => {
   it.each([
-    { method: "GET", path: "callback/github", rule: RATE_LIMITS.signInCallback },
-    { method: "POST", path: "signin/github", rule: RATE_LIMITS.signInStart },
-  ] as const)("$method $path: refuses the call after the limit with 429; another address is fine", async ({ method, path, rule }) => {
-    for (let i = 0; i < rule.limit; i++) expect((await call(method, path, ANA)).status).toBe(200);
+    { method: "GET", path: "callback/github", rule: RATE_LIMITS.signInCallback, cookie: PKCE },
+    { method: "POST", path: "signin/github", rule: RATE_LIMITS.signInStart, cookie: CSRF },
+  ] as const)("$method $path: refuses the call after the limit with 429; another address is fine", async ({ method, path, rule, cookie }) => {
+    for (let i = 0; i < rule.limit; i++) expect((await call(method, path, ANA, cookie)).status).toBe(200);
     mocks.handler.mockClear();
 
-    const refused = await call(method, path, ANA);
+    const refused = await call(method, path, ANA, cookie);
 
     expect(refused.status).toBe(429);
     expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(await refused.text()).toMatch(/Please try again in \d+ minutes?\./);
     expect(mocks.handler).not.toHaveBeenCalled();
-    expect((await call(method, path, BEN)).status).toBe(200);
+    expect((await call(method, path, BEN, cookie)).status).toBe(200);
+  });
+
+  it.each([
+    { method: "GET", path: "callback/github", rule: RATE_LIMITS.signInCallback, counted: [PKCE, `a=1; __Secure-${PKCE}`], other: CSRF },
+    { method: "POST", path: "signin/github", rule: RATE_LIMITS.signInStart, counted: [CSRF, `a=1; __Host-${CSRF}`], other: PKCE },
+  ] as const)("$method $path: only requests with the cookie Auth.js needs count, so other websites cannot use up the budget", async (test) => {
+    const { method, path, rule, counted, other } = test;
+    for (const cookie of ["", other, `x${counted[0]}`]) expect((await call(method, path, ANA, cookie)).status).toBe(200);
+    expect(await db.rateLimit.count()).toBe(0);
+
+    await useUpBudget(rule, ANA);
+    for (const cookie of counted) expect((await call(method, path, ANA, cookie)).status).toBe(429);
+    // Passed on: Auth.js itself refuses it.
+    expect((await call(method, path, ANA)).status).toBe(200);
   });
 
   it("does not count reading the session, the CSRF token or signing out", async () => {
@@ -80,11 +98,11 @@ describe("/api/auth route", () => {
 
   it("the test sign-in has its own generous budget, which production never uses", async () => {
     await useUpBudget(RATE_LIMITS.testSignIn, ANA);
-    expect((await call("POST", "callback/test-login", ANA)).status).toBe(429);
+    expect((await call("POST", "callback/test-login", ANA, CSRF)).status).toBe(429);
 
     vi.stubEnv("NODE_ENV", "production");
     await useUpBudget(RATE_LIMITS.signInCallback, BEN);
-    expect((await call("POST", "callback/test-login", BEN)).status).toBe(429);
+    expect((await call("POST", "callback/test-login", BEN, PKCE)).status).toBe(429);
   });
 });
 

@@ -1,19 +1,18 @@
 import "server-only";
 import type { RateLimitRule } from "@/config/rate-limits";
 import { rateLimitKey, tooManyMessage } from "@/lib/rate-limit";
-import { createLogger } from "@/lib/logger";
 import type { AppError } from "@/server/result";
 import { describeDbError } from "@/server/db-error";
 import { postgresRateLimiter, type RateLimiter } from "./limiter";
-
-const log = createLogger("rate-limit");
+import { ruleLog } from "./rule-log";
 
 /** The failure can be returned as it is from any service that returns a `Result`. */
 export type RateLimitCheck = { ok: true } | { ok: false; error: AppError; retryAfterSeconds?: number };
 
 /**
  * The one check every limited entry point calls. `subject` is the signed-in user's id or
- * clientIp(). When the limiter itself fails, `rule.onError` decides, and it is logged.
+ * clientSubject(). When the limiter itself fails, `rule.onError` decides. Refusals and failures
+ * are logged, once per rule per minute.
  */
 export async function enforceRateLimit(
   rule: RateLimitRule,
@@ -25,9 +24,10 @@ export async function enforceRateLimit(
     const decision = await limiter.limit(rateLimitKey(rule, subject), rule, now);
     if (decision.allowed) return { ok: true };
     const { retryAfterSeconds } = decision;
+    ruleLog.write("warn", "refusing calls", rule.name, { limit: rule.limit, windowSeconds: rule.windowSeconds });
     return { ok: false, error: { code: "RATE_LIMITED", message: tooManyMessage(rule, retryAfterSeconds) }, retryAfterSeconds };
   } catch (error) {
-    log.error("check failed", { rule: rule.name, onError: rule.onError, ...describeDbError(error) });
+    ruleLog.write("error", "check failed", rule.name, { onError: rule.onError, ...describeDbError(error) });
     if (rule.onError === "allow") return { ok: true };
     return { ok: false, error: { code: "INTERNAL", message: "Something went wrong. Please try again." } };
   }

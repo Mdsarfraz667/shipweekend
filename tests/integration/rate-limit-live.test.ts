@@ -25,14 +25,16 @@ async function request({ userId, address = "203.0.113.1", method }: Viewer): Pro
   return new Request("http://localhost/api/teams/t1/live", { headers, method, signal: AbortSignal.abort() });
 }
 
-function setup(route: "stream" | "poll", rateLimiter: RateLimiter = createMemoryRateLimiter()) {
+function setup(route: "stream" | "poll", rateLimiter?: RateLimiter, maxKeys?: number) {
+  const create = () => rateLimiter ?? createMemoryRateLimiter(maxKeys);
+  const rateLimiters = { user: create(), address: create() };
   const loadVersion = vi.fn(async () => VERSION);
   const limiter = createStreamLimiter();
   const acquire = vi.spyOn(limiter, "acquire");
   const handler =
     route === "stream"
-      ? createTeamLiveHandler({ loadVersion, limiter, rateLimiter })
-      : createTeamVersionHandler({ loadVersion, rateLimiter });
+      ? createTeamLiveHandler({ loadVersion, limiter, rateLimiters })
+      : createTeamVersionHandler({ loadVersion, rateLimiters });
   const call = async (viewer: Viewer) => handler(await request(viewer), ctx);
   return { call, loadVersion, acquire };
 }
@@ -77,6 +79,13 @@ describe("live rate limits", () => {
     loadVersion.mockClear();
     expect((await call({ userId: "ana", method: "HEAD" })).status).toBe(429);
     expect(loadVersion).not.toHaveBeenCalled();
+  });
+
+  it("many signed-out addresses cannot push out a signed-in user's counter", async () => {
+    const { call } = setup("poll", undefined, 2);
+    for (let i = 0; i < RATE_LIMITS.livePollUser.limit; i++) await call({ userId: "ana" });
+    for (let i = 1; i <= 5; i++) await call({ address: `203.0.113.${i}` });
+    expect((await call({ userId: "ana" })).status).toBe(429);
   });
 
   it("does not touch the RateLimit table", async () => {
