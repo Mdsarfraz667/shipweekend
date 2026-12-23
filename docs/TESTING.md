@@ -32,3 +32,19 @@ use `uniqueUsername()` so tests never collide.
   `createDemo` (see `tests/factories.ts`). No database mocking.
 - `server-only` is stubbed in Vitest, so server modules import fine.
 - E2E sign-in: `signInAs(page, username, gate)` from `tests/e2e/helpers.ts`.
+
+## Accessibility scans and overflow checks
+
+- Scan only through `expectNoSeriousAxeViolations` / `expectNoAxeViolations` in
+  `tests/e2e/helpers.ts`. They wait for a non-empty document title first. Next.js streams
+  `<title>` apart from the page and mounts a new one on every navigation and refresh, so
+  under `next dev` the document can have no title for about 0.3 s (up to 2 s on a loaded
+  machine) after the content is visible or after a server action. A page that never gets a
+  title still fails, and the `document-title` rule stays on.
+- In a production build the title came before the page content, before the `load` event and
+  before the route announcer spoke, also with 150 ms added to every database round trip.
+  So `htmlLimitedBots` (which blocks the response until the title is known) is not set.
+- `expectNoHorizontalScroll` measures once, on purpose: an overflow is a layout bug, not a
+  timing problem. Text widths depend on the machine's fonts, so a title that fits on a Mac
+  can overflow on CI. User-written text needs `[overflow-wrap:anywhere]` or `break-words`;
+  `search-countdown.spec.ts` checks the ideas and team pages with words longer than the screen.
