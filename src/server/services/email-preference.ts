@@ -37,6 +37,11 @@ function tokenUserId(token: unknown): string | null {
   return secret ? verifyUnsubscribeToken(token, secret) : null;
 }
 
+/** Signed by this app. Also true for a deleted account; never reads the database. */
+export function isValidUnsubscribeToken(token: unknown): boolean {
+  return tokenUserId(token) !== null;
+}
+
 /** Read only: what the unsubscribe page shows. Null for a bad token or a deleted account. */
 export async function getEmailPreferenceByToken(token: unknown): Promise<EmailPreference | null> {
   const id = tokenUserId(token);

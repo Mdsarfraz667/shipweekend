@@ -2,6 +2,8 @@ import { UNSUBSCRIBE_PAGE_SOURCE } from "@/config/email";
 import { createLogger } from "@/lib/logger";
 import { readBodyCapped } from "@/lib/read-body";
 import { requestIdOf } from "@/lib/request-id";
+import { limitInvalidToken } from "@/server/email/unsubscribe-limit";
+import { retryAfterHeader } from "@/server/rate-limit/guard";
 import { unsubscribeByToken } from "@/server/services/email-preference";
 
 /*
@@ -10,22 +12,26 @@ import { unsubscribeByToken } from "@/server/services/email-preference";
  * no session, cookie or CSRF token. Two callers:
  *   - the confirm button on /unsubscribe → 303 back to that page, which reads the new state;
  *   - a mail provider's one-click POST (RFC 8058) → a plain answer, as redirects are not allowed.
+ * Wrong tokens are limited per address, valid ones never (D-030).
  */
 
 export const dynamic = "force-dynamic";
 
 const MAX_BODY_BYTES = 4_096;
 
-function plain(status: number, message: string): Response {
+function plain(status: number, message: string, headers: Record<string, string> = {}): Response {
   return new Response(message, {
     status,
-    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...headers },
   });
 }
 
 export async function POST(request: Request): Promise<Response> {
   const token = new URL(request.url).searchParams.get("token") ?? "";
   try {
+    const limited = await limitInvalidToken(token, request.headers);
+    if (!limited.ok) return plain(429, limited.error.message, retryAfterHeader(limited));
+
     const body = await readBodyCapped(request, MAX_BODY_BYTES);
     if (!body.ok) return plain(413, "Request too large.");
     const fromPage = new URLSearchParams(new TextDecoder().decode(body.bytes)).get("source") === UNSUBSCRIBE_PAGE_SOURCE;

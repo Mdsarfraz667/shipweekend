@@ -45,6 +45,9 @@ async function countRows() {
 
 const NO_ROWS = { ideas: 0, slots: 0, teams: 0, members: 0 };
 
+/** An ERROR this old is checked again; one from the last minute is reused (D-030). */
+const EARLIER = new Date(TEST_NOW.getTime() - 60_000);
+
 describe("createIdea", () => {
   it("creates idea, slots, team (memberCount 1) and owner member for a passing user", async () => {
     const owner = await createUser({ gate: "PASSED" });
@@ -84,7 +87,7 @@ describe("createIdea", () => {
   it.each(["ERROR", "UNCHECKED"] as const)(
     "gate %s + GitHub erroring → GATE_ERROR after one check, nothing written",
     async (gate) => {
-      const user = await createUser({ gate });
+      const user = await createUser({ gate, now: EARLIER });
       const github = fakeGithub({ ok: false, reason: "GitHub returned HTTP 503." });
 
       const result = await createIdea(user.id, validInput(), testDeps({ github }));
@@ -100,7 +103,7 @@ describe("createIdea", () => {
   it.each(["ERROR", "UNCHECKED"] as const)(
     "gate %s + GitHub stats below the thresholds → GATE_FAILED, nothing written",
     async (gate) => {
-      const user = await createUser({ gate });
+      const user = await createUser({ gate, now: EARLIER });
       const github = fakeGithub({ ok: true, stats: fakeGithubStats({ mergedPrs: 3, contributions: 40 }) });
 
       const result = await createIdea(user.id, validInput(), testDeps({ github }));
@@ -114,7 +117,7 @@ describe("createIdea", () => {
   );
 
   it.each(["ERROR", "UNCHECKED"] as const)("gate %s + passing GitHub stats → idea created", async (gate) => {
-    const user = await createUser({ gate });
+    const user = await createUser({ gate, now: EARLIER });
     const github = fakeGithub({ ok: true, stats: fakeGithubStats() });
 
     const result = await createIdea(user.id, validInput(), testDeps({ github }));

@@ -128,6 +128,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `GITHUB_WEBHOOK_SECRET` | Shared secret GitHub signs webhook deliveries with (repo activity, F-16). At least 16 characters; unset or shorter → `/api/webhooks/github` answers 503 and the owner sees "Webhook secret is not configured on this server". Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
+| `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
 | `LOG_LEVEL` | Least severe server log lines to write: `debug`, `info`, `warn`, `error`. | No (default `info`) | `warn` |
 | `BACKUP_DATABASE_URL`, `RESTORE_DATABASE_URL` | Source and target of `scripts/backup.sh` and `scripts/restore.sh`. Set in the shell for one command, not in `.env`. | Only for those scripts | — |
 | `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Do not set it yourself. The test sign-in does not depend on it in a production build (D-032). | Set automatically | — |
@@ -336,8 +337,9 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
   counts private repositories with `read:user` is unverified; most likely it does not.
 - **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
-- **No rate limiting** on server actions, apart from the 60-second cooldown on the gate
-  re-check.
+- **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
+  GitHub checks, team updates, new tasks, the live routes and the webhook. Profile saves,
+  edits, search and public pages have none (see "Rate limits" below).
 - **Reliability can be gamed by three colluding people** on one team, or one person with
   several gate-passing GitHub accounts. Silence is never punished.
 - **Accessibility is checked by machine and keyboard only**: axe (WCAG 2.0/2.1 A and AA,
@@ -418,6 +420,39 @@ Security notes:
   and PR title ≤ 200, links only if `https://github.com/…`), rendered as React text.
 - **No session, cookies or CSRF token** on this route (the signature is the
   authentication); `src/proxy.ts` does not run for `/api`. The route never calls GitHub.
+
+## Rate limits
+
+| What | Limit | Counted per |
+|---|---|---|
+| Start a GitHub sign-in | 300 in 10 minutes | client address |
+| Return from GitHub (OAuth callback) | 300 in 10 minutes | client address |
+| Post an idea | 10 an hour | user |
+| Request to join | 20 an hour | user |
+| Re-check the GitHub gate | 10 an hour, and 60 seconds apart | user |
+| Other GitHub checks (opening "Post an idea", posting, joining with an old result) | 10 an hour, and 60 seconds apart after an error | user |
+| Post a team update | 30 an hour | user |
+| Add a team task | 60 an hour | user |
+| GitHub webhook deliveries | 300 a minute | client address |
+| Open or send an unsubscribe link with a wrong token | 60 in 10 minutes; valid links have no limit | client address |
+| Open a live stream | 30 a minute (signed out: 150) | user (signed out: client address) |
+| Poll for live updates | 60 a minute (signed out: 300) | user (signed out: client address) |
+
+Forms show a message that says when to try again; routes answer 429 with `Retry-After`.
+Numbers: `src/config/rate-limits.ts`. Every limited entry point calls `enforceRateLimit`
+(`src/server/rate-limit/guard.ts`). Counters live in the `RateLimit` table, so the limits
+hold across several server instances. The live and unsubscribe limits are the exception: they
+are counted in memory in each server process, because the check would cost more than the work.
+
+**Before going live:** put the app behind a proxy that sets or appends `X-Forwarded-For`,
+make sure it cannot be reached around that proxy, and set `TRUSTED_PROXY_HOPS`. Otherwise
+the per-address limits can be avoided, or one visitor can use up everybody's. With an invalid
+value the server prints an error at start-up and answers every request with 500; a wrong number
+shows only as `rate-limit` log lines ("refusing calls", at most one per rule per minute). With
+several servers, keep their clocks in sync.
+
+Reasons and rejected options: `docs/DECISIONS.md` D-030. What is not limited:
+`docs/notes/22-rate-limiting.md`.
 
 ## Email
 

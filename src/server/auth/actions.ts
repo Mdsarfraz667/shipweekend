@@ -1,20 +1,35 @@
 "use server";
 
+import { headers } from "next/headers";
 import { AuthError } from "next-auth";
 import { signIn, signOut, TEST_LOGIN_PROVIDER_ID } from "@/auth";
 import { isTestLoginEnabled } from "@/config/env";
+import { RATE_LIMITS, type RateLimitRule } from "@/config/rate-limits";
 import { postSignInTarget } from "@/app/signin/sign-in-target";
 import { testLoginSchema } from "@/server/auth/test-login";
-import { zodFieldErrors } from "@/server/result";
+import { clientSubject } from "@/server/rate-limit/client-subject";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
+import { zodFieldErrors, type ErrorCode } from "@/server/result";
 
 export type TestSignInState = {
   message?: string;
   fieldErrors?: Record<string, string[]>;
 };
 
-export async function signInWithGithub(formData: FormData): Promise<void> {
+export type GithubSignInState = { message?: string; code?: ErrorCode };
+
+async function limitByAddress(rule: RateLimitRule) {
+  return enforceRateLimit(rule, clientSubject(await headers()), new Date());
+}
+
+export async function signInWithGithub(_prev: GithubSignInState, formData: FormData): Promise<GithubSignInState> {
+  const limited = await limitByAddress(RATE_LIMITS.signInStart);
+  if (!limited.ok) return { message: limited.error.message, code: limited.error.code };
+
   const redirectTo = postSignInTarget(formData);
+  // Throws Next's redirect to GitHub, which must propagate.
   await signIn("github", { redirectTo });
+  return {};
 }
 
 export async function testSignIn(
@@ -33,6 +48,9 @@ export async function testSignIn(
     // message would only repeat them.
     return { fieldErrors: zodFieldErrors(parsed.error) };
   }
+
+  const limited = await limitByAddress(RATE_LIMITS.testSignIn);
+  if (!limited.ok) return { message: limited.error.message };
 
   const redirectTo = postSignInTarget(formData);
   try {

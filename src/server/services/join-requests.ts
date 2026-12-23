@@ -1,12 +1,14 @@
 import "server-only";
 import { z } from "zod";
 import { JOIN_LIMITS } from "@/config/join";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import type { Prisma } from "@/generated/prisma/client";
 import { isWeekendOver } from "@/lib/dates";
 import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
 import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { requireEligibleDeveloper } from "@/server/gate/require";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinedRows, notify, type NotificationRow } from "@/server/services/notifications";
@@ -121,6 +123,9 @@ export async function requestToJoin(
   const parsed = requestToJoinSchema.safeParse(input);
   if (!parsed.success) return fromZodError(parsed.error);
   const { ideaId, roleSlotId, message } = parsed.data;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.joinRequest, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   const gate = await requireEligibleDeveloper(actorId, deps);
   if (!gate.ok) return gate;

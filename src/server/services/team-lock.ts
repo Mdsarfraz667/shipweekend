@@ -2,6 +2,7 @@ import "server-only";
 import { JOIN_TX } from "@/config/join";
 import { Prisma } from "@/generated/prisma/client";
 import { createLogger } from "@/lib/logger";
+import { driverCause, sqlState } from "@/server/db-error";
 import { err, type AppError, type Result } from "@/server/result";
 
 /*
@@ -45,18 +46,6 @@ export const MESSAGES = {
 } as const;
 
 const log = createLogger("db");
-
-type DriverCause = { originalCode?: unknown; constraint?: { index?: unknown; fields?: unknown } };
-
-/** What the pg driver adapter attaches to Prisma errors (meta.driverAdapterError.cause). */
-function driverCause(error: Prisma.PrismaClientKnownRequestError): DriverCause | undefined {
-  return (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)?.driverAdapterError?.cause;
-}
-
-function sqlState(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const code = driverCause(error)?.originalCode;
-  return typeof code === "string" ? code : undefined;
-}
 
 /**
  * The user sees "try again" or "just filled"; the operator needs to see that the database

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveClientTiming } from "@/config/live";
 import {
+  browserLivePoll,
   connectTeamLive,
   type ConnectOptions,
   type LiveSource,
@@ -503,5 +504,36 @@ describe("connectTeamLive: reporting failed polls", () => {
     working = false;
     await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs * 2);
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("connectTeamLive: rate limited polls (429)", () => {
+  it("waits for the next normal poll, reports once and recovers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let limited = true;
+    const fetchMock = vi.fn(async () =>
+      limited
+        ? Response.json({ error: "Too many requests." }, { status: 429, headers: { "Retry-After": "30" } })
+        : Response.json({ version: V1 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { states } = await intoPolling({ poll: browserLivePoll });
+      await vi.advanceTimersByTimeAsync(0);
+      const first = fetchMock.mock.calls.length;
+      // Exactly one request per interval: a refusal neither speeds polling up nor stops it.
+      for (let i = 1; i <= 3; i++) {
+        await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs);
+        expect(fetchMock).toHaveBeenCalledTimes(first + i);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0].join(" ")).toContain("HttpStatus429");
+
+      limited = false;
+      await vi.advanceTimersByTimeAsync(TIMING.pollIntervalMs);
+      expect(states.at(-1)).toBe("polling");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

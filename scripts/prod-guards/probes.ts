@@ -15,6 +15,7 @@ export type Findings = Readonly<{
   gatePreviewExists: boolean;
   mockGithubUsed: boolean;
   bannerShown: boolean;
+  testSignInLimitUsed: boolean;
 }>;
 
 export type Target = Readonly<{ baseUrl: string; distDir: string; secret: string; db: Client }>;
@@ -92,19 +93,27 @@ async function mockGithubUsed(target: Target): Promise<boolean> {
   return status === "PASSED";
 }
 
+/** The generous `test-sign-in` rate limit (D-030) counts only where the test sign-in exists. */
+const TEST_LIMIT_ROWS = `"RateLimit" WHERE "key" LIKE 'test-sign-in:%'`;
+
 export async function probe(target: Target): Promise<Findings> {
+  await target.db.query(`DELETE FROM ${TEST_LIMIT_ROWS}`);
   const signIn = await (await fetch(`${target.baseUrl}/signin`)).text();
   if (!signIn.includes("Continue with GitHub")) throw new Error("/signin did not render");
   const providers = (await (await fetch(`${target.baseUrl}/api/auth/providers`)).json()) as Record<string, unknown>;
   // Signed out, an existing preview page redirects to /signin; otherwise a real HTTP 404 (D-027).
   const preview = await fetch(`${target.baseUrl}/dev/gate-preview`, { redirect: "manual" });
-  return {
-    signInFormShown: signIn.includes("Sign in for testing"),
-    providerListed: TEST_PROVIDER in providers,
+  const attempts = {
     callbackCreatesSession: await callbackCreatesSession(target),
     signInActionWorks: await signInActionWorks(target),
+  };
+  return {
+    ...attempts,
+    signInFormShown: signIn.includes("Sign in for testing"),
+    providerListed: TEST_PROVIDER in providers,
     gatePreviewExists: preview.status !== 404,
     mockGithubUsed: await mockGithubUsed(target),
     bannerShown: signIn.includes("e2e-build-banner"),
+    testSignInLimitUsed: ((await target.db.query(`SELECT 1 FROM ${TEST_LIMIT_ROWS}`)).rowCount ?? 0) > 0,
   };
 }

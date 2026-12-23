@@ -1,16 +1,19 @@
 import type { Instrumentation } from "next";
 import { assertE2eEnv, BUILD_KIND } from "@/config/e2e-build";
-import { testLoginRefusal } from "@/config/env";
+import { testLoginRefusal, trustedProxyHops } from "@/config/env";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("server");
 
 /**
- * Runs once before the server answers. The kind of build is the compiled one, so e2e files
- * that were copied somewhere else are refused too (D-032).
+ * Next.js runs this once, before the first request. After a throw it prints the error and
+ * answers 500 to everything, health checks included, so a bad deploy is never put to use.
+ * The kind of build is the compiled one, so e2e files that were copied somewhere else are
+ * refused too (D-032).
  */
 export function register(): void {
   if (BUILD_KIND === "e2e") assertE2eEnv(process.env);
+  trustedProxyHops();
   const reason = testLoginRefusal();
   if (reason) log.warn("the test sign-in and mock GitHub are off", { reason });
 }
