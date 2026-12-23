@@ -129,7 +129,8 @@ describe("checkGate", () => {
 
   it("a successful check after ERROR clears the error", async () => {
     const user = await createUser({ gate: "ERROR" });
-    const result = await checkGate(user.id, testDeps({ github: fakeGithub() }));
+    const now = at(GATE_THRESHOLDS.recheckCooldownSeconds * SECOND);
+    const result = await checkGate(user.id, testDeps({ github: fakeGithub(), now }));
     expect(result.ok && result.data.status).toBe("PASSED");
     expect((await gateRow(user.id)).gateError).toBeNull();
   });

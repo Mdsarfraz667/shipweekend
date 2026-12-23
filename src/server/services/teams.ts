@@ -1,11 +1,14 @@
 import "server-only";
 import { z } from "zod";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { TEAM_LIMITS } from "@/config/teams";
 import { isWeekendOver } from "@/lib/dates";
 import { MISSED_MESSAGES } from "@/lib/missed-weekend";
 import type { Prisma, TeamStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
 import { notify } from "@/server/services/notifications";
@@ -218,7 +221,9 @@ export async function startTeam(actorId: string, input: StartTeamInput, deps: De
   // Take the same Team row lock as acceptRequest/declineRequest (docs/notes/06-join.md),
   // then re-read status and goal under it: start and accept run one after the other.
   try {
-    return await db.$transaction((tx) => startUnderLock(tx, { teamId, actorId, startedAt }), TEAM_LOCK_TX_OPTIONS);
+    return await withRequestEmails(deps, (emails) =>
+      db.$transaction((tx) => startUnderLock(tx, { teamId, actorId, startedAt, emails }), TEAM_LOCK_TX_OPTIONS),
+    );
   } catch (error) {
     // Lock timeout / deadlock → CONFLICT "try again"; anything else is a real bug and is re-thrown.
     return translateOrThrow(error);
@@ -227,9 +232,9 @@ export async function startTeam(actorId: string, input: StartTeamInput, deps: De
 
 async function startUnderLock(
   tx: Prisma.TransactionClient,
-  args: { teamId: string; actorId: string; startedAt: Date },
+  args: { teamId: string; actorId: string; startedAt: Date; emails: RequestEmailQueue },
 ): Promise<Result<StartedTeam>> {
-  const { teamId, actorId, startedAt } = args;
+  const { teamId, actorId, startedAt, emails } = args;
   const locked = await lockTeam(tx, teamId);
   if (!locked) return err("NOT_FOUND", TEAM_NOT_FOUND);
   if (locked.status !== "FORMING") return err("RULE_VIOLATION", "This team has already started.");
@@ -249,7 +254,7 @@ async function startUnderLock(
   // A started team takes no new members (acceptRequest refuses), so decline whatever is
   // still pending instead of leaving requesters waiting on a decision that cannot come.
   const { ideaId } = current;
-  await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: startedAt });
+  await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: startedAt, emails });
   const members = await tx.teamMember.findMany({ where: { teamId }, select: { userId: true } });
   await notify(
     tx,
@@ -274,6 +279,9 @@ export async function addTask(
   if (assigneeId && !(await isTeamMember(teamId, assigneeId))) {
     return err("RULE_VIOLATION", ASSIGNEE_NOT_MEMBER, { assigneeId: [ASSIGNEE_NOT_MEMBER] });
   }
+
+  const limited = await enforceRateLimit(RATE_LIMITS.addTask, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   try {
     const task = await db.task.create({
@@ -347,6 +355,9 @@ export async function postUpdate(
 
   const gate = await requireActiveMember(teamId, actorId, deps.now());
   if (!gate.ok) return gate.result;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.postUpdate, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   try {
     const update = await db.progressUpdate.create({

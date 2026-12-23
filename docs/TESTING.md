@@ -27,7 +27,8 @@ use `uniqueUsername()` so tests never collide.
 
 ## Writing tests
 
-- Services: `(actorId, input, deps)`; pass `testDeps({ now, github })` from `tests/factories.ts`.
+- Services: `(actorId, input, deps)`; pass `testDeps({ now, github, email })` from `tests/factories.ts`.
+  Emails: pass `email: recordingEmail()` and read `.sent`; nothing is ever sent in tests.
 - Data: `createUser`, `createIdeaWithTeam`, `addMember`, `createJoinRequest`, `startTeam`,
   `createDemo` (see `tests/factories.ts`). No database mocking.
 - `server-only` is stubbed in Vitest, so server modules import fine.

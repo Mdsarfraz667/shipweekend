@@ -1,7 +1,16 @@
 import type { Instrumentation } from "next";
+import { trustedProxyHops } from "@/config/env";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("server");
+
+/**
+ * Next.js runs this once, before the first request. After a throw it prints the error and
+ * answers 500 to everything, health checks included, so a bad deploy is never put to use.
+ */
+export function register(): void {
+  trustedProxyHops();
+}
 
 /**
  * Next.js calls this for every uncaught error in a page, route handler, server action or

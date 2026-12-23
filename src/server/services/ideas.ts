@@ -1,10 +1,13 @@
 import "server-only";
 import { z } from "zod";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import type { Prisma } from "@/generated/prisma/client";
 import { ideaInputSchema, type ParsedIdeaInput, type RoleInput } from "@/lib/ideas-schema";
 import { db } from "@/server/db";
 import type { Deps } from "@/server/deps";
+import { withRequestEmails } from "@/server/email/request-emails";
 import { requireEligibleDeveloper } from "@/server/gate/require";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { err, fromZodError, ok, type Result } from "@/server/result";
 import { declinePendingRequests } from "@/server/services/join-requests";
 import { lockTeam, TEAM_LOCK_TX_OPTIONS, translateOrThrow } from "@/server/services/team-lock";
@@ -26,13 +29,17 @@ function parseInput(input: unknown, deps: Deps): Result<ParsedIdeaInput> {
 }
 
 /**
- * Posts an idea (docs/PLAN.md §4). Validates, enforces the GitHub gate, then in one
+ * Posts an idea (docs/PLAN.md §4). Validates, applies the rate
+ * limit (D-030) and the GitHub gate, then in one
  * transaction creates Idea (OPEN) + RoleSlots + Team (FORMING, memberCount 1) + the
  * owner's TeamMember (isOwner, no slot).
  */
 export async function createIdea(actorId: string, input: unknown, deps: Deps): Promise<Result<{ id: string }>> {
   const parsed = parseInput(input, deps);
   if (!parsed.ok) return parsed;
+
+  const limited = await enforceRateLimit(RATE_LIMITS.postIdea, actorId, deps.now());
+  if (!limited.ok) return limited;
 
   const gate = await requireEligibleDeveloper(actorId, deps);
   if (!gate.ok) return gate;
@@ -191,9 +198,11 @@ export async function updateIdea(
 export async function closeIdea(actorId: string, rawIdeaId: unknown, deps: Deps): Promise<Result<{ id: string }>> {
   const ideaId = parseIdeaId(rawIdeaId);
   if (!ideaId) return err("NOT_FOUND", IDEA_NOT_FOUND);
-  return changeAsOwner(actorId, ideaId, async (tx) => {
-    await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
-    await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now() });
-    return ok({ id: ideaId });
-  });
+  return withRequestEmails(deps, (emails) =>
+    changeAsOwner(actorId, ideaId, async (tx) => {
+      await tx.idea.update({ where: { id: ideaId }, data: { status: "CLOSED" } });
+      await declinePendingRequests(tx, { ideaId, status: "PENDING" }, { actorId, ideaId, now: deps.now(), emails });
+      return ok({ id: ideaId });
+    }),
+  );
 }

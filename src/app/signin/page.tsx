@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Card, SubmitButton } from "@/components/ui";
+import { Card } from "@/components/ui";
 import { isTestLoginEnabled } from "@/config/env";
 import { safeCallbackUrl } from "@/lib/safe-redirect";
-import { signInWithGithub } from "@/server/auth/actions";
 import { getCurrentUser } from "@/server/auth/session";
-import { HAS_CALLBACK_FIELD, hasCallbackFieldValue } from "./sign-in-target";
+import { GithubSignInForm } from "./github-sign-in-form";
+import { hasCallbackFieldValue } from "./sign-in-target";
 import { TestSignInForm } from "./test-sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -28,13 +28,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/signin">)
         </p>
       </div>
       <Card className="space-y-4">
-        <form action={signInWithGithub}>
-          <input type="hidden" name="callbackUrl" value={callbackUrl} />
-          <input type="hidden" name={HAS_CALLBACK_FIELD} value={hasCallbackUrl} />
-          <SubmitButton className="w-full" pendingLabel="Redirecting to GitHub…">
-            Continue with GitHub
-          </SubmitButton>
-        </form>
+        <GithubSignInForm callbackUrl={callbackUrl} hasCallbackUrl={hasCallbackUrl} />
       </Card>
       {isTestLoginEnabled() ? (
         <Card className="border-dashed">

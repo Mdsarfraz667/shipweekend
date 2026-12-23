@@ -1,8 +1,10 @@
 import "server-only";
 import { GATE_THRESHOLDS } from "@/config/gate";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { createLogger } from "@/lib/logger";
 import { db } from "@/server/db";
 import type { Deps, GithubStatsResult } from "@/server/deps";
+import { enforceRateLimit } from "@/server/rate-limit/guard";
 import { err, ok, type Result } from "@/server/result";
 import { evaluateGate, type GateCheck } from "./evaluate";
 
@@ -41,11 +43,15 @@ export type StoredGate = {
   gateError: string | null;
 };
 
-/** A stored PASSED/FAILED younger than the cache window (cacheHours). ERROR is never fresh. */
+/**
+ * A stored PASSED/FAILED younger than the cache window (cacheHours), or an ERROR younger than
+ * the re-check cooldown: otherwise every page load would call a GitHub that keeps failing.
+ */
 export function isFreshResult(stored: Pick<StoredGate, "gateStatus" | "gateCheckedAt">, now: Date): boolean {
-  if (stored.gateStatus !== "PASSED" && stored.gateStatus !== "FAILED") return false;
-  if (!stored.gateCheckedAt) return false;
-  return now.getTime() - stored.gateCheckedAt.getTime() < GATE_THRESHOLDS.cacheHours * HOUR_MS;
+  if (stored.gateStatus === "UNCHECKED" || !stored.gateCheckedAt) return false;
+  const maxAgeMs =
+    stored.gateStatus === "ERROR" ? GATE_THRESHOLDS.recheckCooldownSeconds * 1000 : GATE_THRESHOLDS.cacheHours * HOUR_MS;
+  return now.getTime() - stored.gateCheckedAt.getTime() < maxAgeMs;
 }
 
 /** Builds the view from stored columns (no I/O). */
@@ -83,8 +89,9 @@ async function safeFetchStats(userId: string, deps: Deps): Promise<GithubStatsRe
 }
 
 /**
- * Returns the gate result for `userId`. Reuses a fresh stored PASSED/FAILED
- * unless `force`; otherwise asks GitHub once, evaluates and stores the numbers,
+ * Returns the gate result for `userId`. Reuses a fresh stored result unless `force`;
+ * otherwise asks GitHub once (at most RATE_LIMITS.gateCheck times per window, also for
+ * parallel requests; callers that `force` have their own limit), evaluates and stores the numbers,
  * status and time. A GitHub failure stores status ERROR + gateError and keeps the
  * previously stored numbers: it never passes and never fails the user.
  */
@@ -98,6 +105,10 @@ export async function checkGate(
 
   const now = deps.now();
   if (!options.force && isFreshResult(stored, now)) return ok(gateViewFromStored(stored, now));
+  if (!options.force) {
+    const limited = await enforceRateLimit(RATE_LIMITS.gateCheck, userId, now);
+    if (!limited.ok) return limited;
+  }
 
   const fetched = await safeFetchStats(userId, deps);
 

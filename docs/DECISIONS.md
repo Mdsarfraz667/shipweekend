@@ -520,6 +520,13 @@ Known limits: inserts that point to a team (tasks, progress updates, participati
 confirmations, webhook events) take a key-share lock on the Team row through the foreign
 key. They also wait while the row is locked, and they have no lock timeout.
 
+Correction (D-031): this record first also rejected a timeout on the connection because
+"migrations and the seed would get it too". That was wrong for the app's pool: both build
+their own client and never use `src/server/db.ts`. The pool now has a `lock_timeout`, which
+also covers what was a known limit here: inserts that point to a team (tasks, progress
+updates, participation confirmations, webhook events) wait for a key-share lock on the Team
+row, and now return the same CONFLICT.
+
 ## D-029 Live streams are capped per viewer, end after 50 seconds, and fall back to polling
 D-025 left two gaps: nothing limited how many streams one client opens, and a host that cuts
 long responses left the page reconnecting forever.
@@ -528,11 +535,11 @@ long responses left the page reconnecting forever.
   (over all teams), 20 per network address for signed-out viewers (the team page is public,
   so they get the stream too). A browser opens at most 6 connections to one HTTP/1.1 host,
   so 4 leaves room for normal requests; hidden tabs hold no stream. An address can be a whole
-  school or office, so its cap is higher. An IPv6 client can change its address inside its /64
-  network at will, so IPv6 is counted per /64. The user id comes from the encrypted session cookie
+  school or office, so its cap is higher. The user id comes from the encrypted session cookie
   in the request (`src/server/live/viewer.ts`), without a database read: it picks a counter
-  and gives no access. The address is the last one in `X-Forwarded-For`, the one the nearest
-  proxy added. Addresses are kept only while a stream is open and are not logged.
+  and gives no access. How the address is read, which proxies are trusted and why IPv6 counts
+  per /64 is in D-030: one helper (`src/lib/client-ip.ts`) serves every limit. The stream
+  counter keeps an address only while a stream is open; addresses are not logged.
 - **Over the cap: 429 with `Retry-After: 120`.** The page then polls and shows no error.
   The slot is taken before the version query, so a client looping over its cap costs no
   database work.
@@ -546,7 +553,7 @@ long responses left the page reconnecting forever.
   hosts that read it.
 - **Polling answer.** `GET /api/teams/[id]/live/version` returns `{ "version": "…" }`. Both
   routes use the same function for the access rule (the team exists; the page is public).
-  No team content, nothing writable. It is not capped.
+  No team content, nothing writable. How often one viewer may ask is limited in D-030.
 - **Client** (`LIVE_CLIENT_TIMING`). The page closes a broken stream itself, because
   `EventSource` retries without backoff and never gives up. After a stream that lived 20
   seconds or more it reconnects after 1 second. Failed streams (no answer, error answer, cut
@@ -578,21 +585,131 @@ dependency or a write per stream, for a soft limit); polling only (news after 10
 instead of 3); one route with a `?mode=` switch (a cached or misread parameter would change the
 content type; two addresses are clearer).
 
-Known limits: without a proxy that sets `X-Forwarded-For`, Next.js keeps a value the client
-wrote. The signed-out cap can then be avoided, and a client can write someone else's address
-and use up that address's 20 slots on purpose; those visitors poll instead. If a proxy in front
-adds its own address last, many visitors share one key and poll sooner. An IPv6 client with more
+Known limits: the signed-out cap depends on the trusted proxy setting (D-030). Without such a
+proxy a client can avoid the cap, or write someone else's address and use up that address's 20
+slots on purpose; those visitors poll instead. An IPv6 client with more
 than a /64 (some providers give a /56) still gets one cap per /64. A change made after the page was
 rendered but before the first version arrived is not seen until the next change; when streams fail from
 the start that gap is about 3 seconds, or 10 when a proxy holds the stream back. Not tested
 on a real host that cuts connections.
 
-Correction (D-031): this record first also rejected a timeout on the connection because
-"migrations and the seed would get it too". That was wrong for the app's pool: both build
-their own client and never use `src/server/db.ts`. The pool now has a `lock_timeout`, which
-also covers what was a known limit here: inserts that point to a team (tasks, progress
-updates, participation confirmations, webhook events) wait for a key-share lock on the Team
-row, and now return the same CONFLICT.
+## D-030 Rate limits: a fixed window per key, in PostgreSQL, and in memory for the live page
+
+Sign-in, posting ideas, join requests, GitHub checks, team updates and tasks, the webhook and
+the live routes are limited. The audit of every entry point is in
+`docs/notes/22-rate-limiting.md`.
+
+- **Store: one PostgreSQL table** (`RateLimit`: key, count, expiresAt; migration
+  `20261224010000_rate_limit`). It is the only shared store the app has, so the limits hold
+  across several instances and on serverless hosts. The decision is one `INSERT … ON CONFLICT
+  DO UPDATE … WHERE … RETURNING` statement; PostgreSQL's row lock makes it atomic.
+- **A refused call is not free in PostgreSQL**: `ON CONFLICT DO UPDATE` locks the row even when
+  its `WHERE` is false. So each process remembers up to 10,000 refused keys until their window
+  ends and asks the database once per full window: a flood from a refused key costs no
+  connection. The database still makes every first decision, so the shared limit is unchanged.
+  Deleting a row by hand does not unblock a key in a running process; a restart does.
+- **Window: fixed, starting at the key's first call.** One row per key and one simple rule to
+  explain. Its weakness: a client that waits for the edge can make up to twice the limit in a
+  short time. The limits are set to stop loops, not to share capacity exactly, so that is
+  acceptable. A sliding window needs one row per call, or two counters and an estimate.
+- **Clean-up:** when a call starts a new window (the only time a row can be added), up to 20
+  ended windows are deleted through the `expiresAt` index with `SKIP LOCKED`. No scheduler.
+- **Numbers** (`src/config/rate-limits.ts`): sign-in start 300 and callback 300 per 10 minutes
+  per address. At an event, 200 to 300 people can start in the same ten minutes behind one
+  address; 60 would have locked most of them out. 300 is still only one GitHub sign-in every
+  two seconds; ideas 10, join requests 20, gate re-checks 10, other GitHub checks 10, team
+  updates 30 and tasks 60 per hour per user (a team may type in its whole plan at once);
+  webhook 300 per minute per address.
+- **Where.** Per-user limits are in the services: after the session check, so signed-out
+  traffic cannot use up a user's budget; after validation, so typing mistakes cost nothing; and
+  before the gate, which may call GitHub. The re-check keeps its cooldown. The cooldown reads
+  and then writes, so parallel clicks can pass it; the new limit is atomic. Team updates and
+  tasks check membership first, so strangers are refused without a write.
+- **GitHub checks nobody asked for with the button** (`gate-check`). `/ideas/new`, posting and
+  joining check the gate too when the stored result is old. A stored ERROR was never reused, so
+  every load of `/ideas/new` called GitHub again. Now an ERROR is reused for 60 seconds, and
+  `checkGate` spends a budget of 10 an hour before it asks GitHub, so parallel requests stop
+  too. It is not the button's budget: loading pages must not use that up. The check after
+  sign-in is forced and has only the sign-in limits.
+- **The live page counts in memory** (`createMemoryRateLimiter`, the same interface and guard).
+  Opening a stream: 30 per minute per user, 150 per address. Polling: 60 per minute per user,
+  300 per address. Both are checked before the query and before a stream slot is taken. A
+  streaming page opens about 1.2 streams a minute and a polling page asks 6 times. In
+  PostgreSQL that would add 1.2 or 6 writes a minute for each open page, about 100 a second for
+  1,000 polling pages. The check would then cost more than the one small read it protects. In
+  memory it adds no database work. The limits leave room for 8 polling windows of one user and
+  40 pages behind one address, even at the fastest the client ever asks. Memory is bounded:
+  ended windows are dropped, and past 10,000 keys the oldest goes first. Users and addresses
+  have separate maps, so signed-out traffic cannot push out a signed-in user's counter. **It
+  does not protect** against load spread over instances: each process counts for itself, so the
+  real limit is multiplied by their number, and on a serverless host it may hardly apply. A
+  restart clears it. A client with more than 10,000 addresses (one IPv6 /48 has 65,536 /64
+  networks) can push out the counts of other signed-out viewers. That is acceptable for a cheap
+  read; the limits that guard writes and calls to GitHub stay in PostgreSQL.
+- **Unsubscribe links: only wrong tokens count**, 60 per 10 minutes per address, for
+  `POST /api/unsubscribe` (429) and the `/unsubscribe` page together (the page shows the message;
+  a page cannot set the status). A valid token is never counted or refused, even when its address
+  has used up the budget, because mail scanners open links and unsubscribing must always work.
+  Counted in memory: a wrong token costs one HMAC and no database read, so a counter in
+  PostgreSQL would give a flood the database work it does not have now. It does not make guessing
+  harder in practice (the signature is 256 bits); it stops loops.
+- **Sign-in has two doors.** The forms call Auth.js inside the server action, and `/api/auth/*`
+  calls it over HTTP. Both use the same rules, so going around the form does not help. The test
+  sign-in has its own rule (3000 per 10 minutes). It is used only while `isTestLoginEnabled()`
+  is true, which is never in production. There is no switch that turns rate limiting off.
+- **Only sign-in requests with the cookie Auth.js needs are counted**: PKCE for the callback,
+  CSRF for the start. Otherwise any website could hold 60 images of our callback address and
+  use up the budget of everybody behind its visitor's address. The cookies are `SameSite=Lax`
+  (@auth/core 0.41, checked in a browser test), so images and forms on other sites do not carry
+  them. Without them Auth.js refuses before it calls GitHub or the database. The price: these
+  refused requests are not limited, and Auth.js logs a line for each. Limit them at the host.
+- **Webhook: per address, before anything else**, also before the body is read. There is no
+  limit shared by all senders, because anyone could use it up and lock GitHub out. GitHub does
+  not send a failed delivery again by itself, so the number is high.
+- **Client address:** the last `TRUSTED_PROXY_HOPS` entries of `X-Forwarded-For` (default 1)
+  were written by our own proxies, and the first of those is the client. Anything before them
+  was sent by the client and is ignored. IPv6 is cut to its /64 network. **This assumes the app
+  can only be reached through that proxy.** Next.js fills the header from the socket only when
+  it is missing, so a client that connects directly can write any address. Too few hops, or a
+  proxy that sets no header, makes all visitors share one budget. An invalid value is an error at start-up instead of quietly
+  meaning 1: Next.js keeps the process running but answers 500 to everything, `/health/live`
+  included, so the host sees a failed deploy; a valid but wrong number cannot be detected
+  and shows only in the log.
+- **Addresses are stored as an HMAC**, so neither the table nor a backup holds one. The key is
+  derived from `AUTH_SECRET` (HKDF, with its own info string). A plain hash would not help: all
+  4 billion IPv4 addresses can be tried. Changing `AUTH_SECRET` gives every address a new,
+  empty window; the old rows end and are deleted as usual.
+- **Log lines** name the rule only, never an address or a user id: "refusing calls" (`warn`)
+  and "check failed" (`error`), at most one of each per rule per minute and process, with the
+  number left out (`skipped`). A line per request would be the flood itself. An operator who
+  sees `sign-in-start` refusing on a quiet day should check `TRUSTED_PROXY_HOPS` first.
+- **`/health` and `/health/live` are not limited.** `/health/live` does no work. All `/health`
+  probes share one query, so a flood holds one connection and logs one line a minute (D-031). A
+  counter in PostgreSQL would cost more than that `SELECT 1` and fail with the database it
+  reports on. Any limit could also answer a load balancer with 429, which it reads as "this
+  instance is down": a stranger sharing or faking its address could take the app offline. Limit
+  these at the host if needed, or keep them off the public network.
+- **When the limiter fails** (logged with the Prisma code and SQLSTATE). A timeout counts as a
+  failure too: 5 seconds for the row lock, 12 for the statement or a connection (D-031):
+  sign-in, the webhook and the live routes stay open. OAuth and the signature still protect
+  sign-in and the webhook, and closing them would lock everybody out or lose deliveries. An
+  open team page must keep updating. Ideas, join requests, re-checks, updates and tasks are
+  refused with a general message: they need the same database, and they write rows or call
+  GitHub.
+
+Rejected: counters in process memory for everything (each instance counts alone and forgets on
+restart); Redis or a hosted limiter (new infrastructure); limiting in `src/proxy.ts` (it does
+not run for `/api`, does not know the user, and would add a query to every page); an
+environment flag to switch limits off for tests (it could be switched on in production).
+
+Known limits: except on the live routes, every counted call costs one small database write, and
+calls with the same key wait for each other's row lock. A large flood must be stopped at the
+host or CDN. Ended rows stay until a later call starts a new window, on a quiet site for a long
+time; they hold user ids and address HMACs. Window ends come from each app server's clock, so
+with several servers those clocks must agree (NTP); a server that is a minute off ends windows
+a minute early or late. While the database hangs, a call can wait up to 12 seconds for the
+limiter before the rule above applies, and then wait again for its own query. GitHub gives up
+on a delivery after 10 seconds, so that delivery is lost until someone sends it again.
 
 ## D-031 Health endpoints, a small redacting logger, and dumps with `pg_dump`
 **Health.** `GET /health` runs `SELECT 1` through the app's own Prisma client and answers 200
@@ -675,5 +792,76 @@ quotes the query's arguments. `errorFormat: "minimal"` does not help: it is alre
 default in production, and in 7.10 it still prints them. Our own line leaves them out. Redaction by
 pattern cannot recognise a secret with no known shape, or a user's text quoted in a database
 error, nor a database password shorter than 8 characters. In production builds, class names inside minified code are shortened (`"name":"w"`), so
-Auth.js errors also log their `type`. A refused webhook costs one log line per request, so a
-flood of them is limited only by rate limiting.
+Auth.js errors also log their `type`. A refused webhook costs one log line per request, up to
+the limit per address in D-030.
+
+## D-033 Join-request emails: sent after the commit through one interface, with signed unsubscribe links
+
+Join request received, accepted and declined are emailed as well as notified in the app.
+
+- **Interface.** `EmailSender` (`src/server/email/sender.ts`) has one method, `send(message)`,
+  and reaches the services as `deps.email`. `createEmailSender()` chooses it from
+  `EMAIL_PROVIDER`. Only the console sender exists; it writes a preview to the server log
+  (D-031) line by line, with the address masked. The logger hides the unsubscribe token there, and
+  that was kept: a way around the redaction is not worth a link to click in development. No
+  provider package was added.
+- **Production without a provider.** `deps.email` is null: emails are skipped and one warning is
+  logged per process. The console sender is refused there, because it would look like working
+  email and it prints message bodies; it also throws if it is ever run in production. An unknown provider name is also treated as "none".
+- **Who is emailed.** Exactly the users whose rows `notify()` writes for these three types. The
+  services put the same rows in a queue inside the transaction (`withRequestEmails` in
+  `src/server/email/request-emails.ts`). So bulk declines (role filled, idea closed, team
+  started) are emailed: the requester is waiting for an answer and it does not matter to them
+  which button caused it. There is one decline text, and it names those reasons.
+- **After the commit, best effort.** When the transaction has committed and returned ok,
+  `deps.defer` runs the sending with Next's `after()`, once the response is sent. The address and
+  the setting are read at that moment. Messages go one at a time; a failure is logged (event,
+  user id, error name, never the address) and the next one still goes. A send that has not
+  finished after 10 seconds (`SEND_TIMEOUT_MS`) counts as failed, so a provider that hangs cannot
+  hold up the rest. It is not cancelled, so it may still arrive.
+- **What can be lost.** If the process dies, is redeployed or reaches its time limit between the
+  commit and the send, or if the provider fails, that email is never sent. There is no retry. The
+  in-app notification is in the transaction, so the user still finds the answer in the app.
+- **Address.** `User.email`, as GitHub returned it at first sign-in. `emailVerified` is not
+  checked: the GitHub sign-in never sets it, so checking would block every email. A null address,
+  or one that is not a single plain address, is skipped. **It may be unverified:** when the GitHub
+  profile has no public email, Auth.js takes the primary entry from GitHub's `/user/emails` and
+  ignores its `verified` flag. So a user could make us email an address that is not theirs; the
+  unsubscribe link in it works for whoever receives it. Accepting only verified addresses means
+  replacing the provider's `userinfo.request` in `src/auth.ts`. That changes sign-in and cannot be
+  tested here without real GitHub, so it was left for when that is possible.
+- **Content.** Plain text only, so there is no HTML to escape. Control characters, line breaks
+  and invisible characters are removed from the idea title and username, and both are cut. The
+  actor is shown by GitHub username, not display name, because a display name can hold any text,
+  including a link. The requester's message is left out for the same reason. Links use `AUTH_URL`,
+  never the request's Host header.
+- **The title is not trusted either.** It is free text, and the owner can change it while requests
+  are pending and then close the idea, which would put any link in an email from our domain to
+  every requester. Mail clients turn plain text into links. So when `looksLikeLink` finds
+  `://`, `www.`, an address, an IPv4 address or a word ending like a domain (`word.tld`), the email
+  says "your idea" or "an idea" and only the linked page shows the title. "Node.js", "v2.0.1" and
+  "e.g." are shown. "Socket.io" and "ASP.NET" are not, because those are real domains. Breaking the
+  link up instead was rejected: mail clients differ in what they still recognise.
+- **One switch.** `User.emailNotifications` (default true, migration
+  `20261223192416_email_notifications`) covers all three emails. Three switches would be more
+  settings than three rare emails need.
+- **Unsubscribe link.** `/unsubscribe?token=<user id>.<HMAC-SHA-256>`. The key is derived from
+  `AUTH_SECRET` with HKDF for this purpose only, and signatures are compared with
+  `timingSafeEqual`. The token does not expire, since an old email must still work, and it can
+  only switch emails off. The GET page only reads, so a mail scanner that opens links changes
+  nothing. Its button posts to `/api/unsubscribe`, the same route the `List-Unsubscribe` and
+  `List-Unsubscribe-Post` headers name for one-click unsubscribe (RFC 8058). Repeating it is fine.
+
+Rejected: a durable outbox table with a worker (survives crashes and allows retries, but needs a
+scheduler, claiming, retry limits and clean-up, for an email that repeats what the app already
+shows; it is the next step if lost emails become a real problem, and `withRequestEmails` is the
+one place to change); sending inside the transaction (holds the Team lock during a network call,
+and can email about something that is then rolled back); awaiting the send in the action (the user
+waits for the provider); a random token stored per user (a column and a lookup, for nothing the
+signature does not give); unsubscribing on GET (scanners would do it).
+
+Known limits: a title can still mislead in words alone, without a link ("Your account is locked").
+No real provider has sent a message, so delivery, spam placement and the one-click
+headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
+already sent. The stored address is not refreshed when it changes on GitHub. Wrong tokens
+are limited per address, valid ones are not (D-030).

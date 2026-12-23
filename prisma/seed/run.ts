@@ -100,6 +100,8 @@ async function createUser(tx: Tx, user: SeedUser, now: Date): Promise<void> {
       id: seedUserId(user.key),
       username: seedUsername(user.key),
       name: user.name,
+      // Reserved test domain (RFC 6761), so the console sender has someone to "email".
+      email: `${seedUsername(user.key)}@example.test`,
       bio: user.bio,
       skills: user.skills,
       experienceLevel: user.level,

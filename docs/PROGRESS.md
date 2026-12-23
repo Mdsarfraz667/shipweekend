@@ -522,6 +522,60 @@ are unmerged, and continue from there without redoing merged work.
   `toggleTask` and `assignTask` are not wrapped and would answer 500 on a lock timeout.
   Follow-up (c) from item 2 (owner check before the lock in `closeIdea`/`updateIdea`) is
   still open.
+- 2026-12-24 02:57 (local time; the "05:40" on the entry above was a wrong clock, the
+  order of entries is right) — Launch item 7 merged (feat/25-email-notifications, D-033).
+  Emails for a join request received (to the idea's owner), accepted and declined (to the
+  requester) go through one `EmailSender` interface (`src/server/email/`). The only
+  sender is the console one for development: it logs a masked preview through the
+  redacting logger and refuses to run in production. With no provider configured
+  (`EMAIL_PROVIDER` unset) nothing is sent and the settings page says so. Sending happens
+  after the response, each send is given up after 10 s, and a failure never fails the
+  request (only the error's name is logged). `User.emailNotifications` (migration
+  `20261223192416_email_notifications`, default on) is the setting on the settings page;
+  every email carries a signed unsubscribe link (`/unsubscribe`, key derived from
+  `AUTH_SECRET`, so rotating that secret breaks old links). Titles that look like links
+  are replaced with neutral words, invisible characters are stripped. Security review
+  (no critical or high): five fixes done, one recorded and not fixed. Branch CI with
+  `main` merged in: 1253 Vitest tests, 279 Playwright passed / 4 skipped, 0 flaky.
+  Not verified: no real provider has ever sent a message, and sending through `after()`
+  was seen only in tests. Not fixed: when a GitHub profile has no public email, Auth.js
+  stores the account's primary address without checking that GitHub verified it (D-033);
+  fixing it means overriding the provider's user-info request, which cannot be tested
+  without real GitHub (B-001). A timed-out send is abandoned, not cancelled. In the
+  development preview the unsubscribe link is redacted, so it cannot be clicked. The
+  invalid-token rate limit on `/api/unsubscribe` waits for item 3.
+- 2026-12-24 05:05 — Launch item 3 merged (feat/22-rate-limiting, D-030; the audit is
+  in `docs/notes/22-rate-limiting.md`).
+  **Before:** no entry point had a request rate limit. The only related controls were
+  the 60-second cooldown on the gate re-check button and the cap on open live streams.
+  **After** (a refused request gets 429 or the `RATE_LIMITED` result with a wait time):
+  start a GitHub sign-in 300 / 10 min per address; OAuth callback 300 / 10 min per
+  address (both counted only when the Auth.js cookie is present, so another website
+  cannot spend a visitor's budget); post an idea 10 / hour per user; request to join
+  20 / hour per user; gate re-check button 10 / hour per user plus the cooldown; other
+  GitHub checks (`/ideas/new`, posting, joining) 10 / hour per user and a stored ERROR
+  is reused for 60 s; team update 30 / hour; team task 60 / hour; GitHub webhook
+  300 / min per address, before the body is read; open a live stream 30 / min (signed
+  out 150) and live poll 60 / min (signed out 300), in memory; unsubscribe with a wrong
+  token 60 / 10 min per address, in memory (a valid link is never counted or refused).
+  Not limited, with reasons in the note: valid unsubscribe links, the email setting,
+  `/health`, profile and settings saves, other edits, search and public pages, sign-in
+  requests without the cookie. Counters live in PostgreSQL (`RateLimit`, migration
+  `20261224010000_rate_limit`, one atomic statement) so several instances share them;
+  each process also remembers refused keys so a flood costs no database work. Addresses
+  are stored as an HMAC keyed from `AUTH_SECRET`. The client address comes from
+  `X-Forwarded-For` counted from the right by `TRUSTED_PROXY_HOPS`; an invalid value is
+  an error at start-up. If the limiter itself fails, each rule's own allow-or-refuse
+  setting applies and it is logged. Security review (no critical or high): all findings
+  fixed. Eight existing tests were changed because a fresh gate ERROR is now reused for
+  60 s; their assertions are the same. Branch CI with `main` merged in: 1367 Vitest
+  tests, 287 Playwright passed / 4 skipped, 0 flaky. Not verified: behind a real proxy,
+  over HTTPS, or with several instances (in-memory limits are per process and multiply).
+  A valid but wrong hop count cannot be detected and shows only as refusals in the log.
+  With an invalid `TRUSTED_PROXY_HOPS` `next start` prints the error and stays up,
+  answering 500. If the database hangs the limiter can wait up to 12 s, longer than
+  GitHub waits for a webhook. The README still says CI has never run on GitHub, which is
+  no longer true (to be corrected with item 8).
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
