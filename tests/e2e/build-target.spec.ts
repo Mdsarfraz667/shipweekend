@@ -11,11 +11,16 @@ for (const path of ["/", "/signin", "/ideas", "/no-such-page"]) {
   });
 }
 
-test("the main pages load without an uncaught error or a console error (hydration, blocked files)", async ({ page }) => {
+test("the main pages load without an uncaught error or a console error (hydration, blocked files)", async ({ page, baseURL }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(`${page.url()} uncaught: ${error.message}`));
   page.on("console", (message) => {
-    if (message.type() === "error") problems.push(`${page.url()} console: ${message.text()}`);
+    if (message.type() !== "error") return;
+    // Demos made by parallel tests link to screenshots on hosts that do not exist: only this
+    // server's own files count. Script errors are located in our own files, so they stay.
+    const { url } = message.location();
+    const isForeignFile = message.text().startsWith("Failed to load resource") && !url.startsWith(`${baseURL}/`);
+    if (!isForeignFile) problems.push(`${page.url()} console: ${message.text()} (${url})`);
   });
 
   for (const path of ["/", "/ideas", "/demos", "/signin"]) await page.goto(path, { waitUntil: "load" });
