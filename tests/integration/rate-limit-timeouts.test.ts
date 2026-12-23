@@ -4,7 +4,6 @@
  */
 import { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/webhooks/github/route";
 import { DB_TIMEOUTS } from "@/config/database";
 import { RATE_LIMITS } from "@/config/rate-limits";
 import { rateLimitKey } from "@/lib/rate-limit";
@@ -15,9 +14,9 @@ import type { RateLimiter } from "@/server/rate-limit/limiter";
 import { postUpdate } from "@/server/services/teams";
 import { createIdeaWithTeam, createUser, TEST_NOW, testDeps } from "../factories";
 import { resetDb } from "../setup/reset-db";
+import { APP_SECRET, delivery, send } from "../webhook-delivery";
 
 const ADDRESS = "203.0.113.50";
-const SECRET = "integration-secret-not-real-0000";
 const GENERIC = { code: "INTERNAL", message: "Something went wrong. Please try again." };
 
 /** pg's default pool size; src/server/db.ts does not change it. */
@@ -28,7 +27,7 @@ let errors: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
   await resetDb();
-  vi.stubEnv("GITHUB_WEBHOOK_SECRET", SECRET);
+  vi.stubEnv("GITHUB_WEBHOOK_SECRET", APP_SECRET);
   vi.stubEnv("NODE_ENV", "production");
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -41,12 +40,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const badDelivery = () =>
-  new Request("http://localhost/api/webhooks/github", {
-    method: "POST",
-    body: "{}",
-    headers: { "x-forwarded-for": ADDRESS, "x-hub-signature-256": "sha256=bad" },
-  });
+const badDelivery = () => delivery("cm5anyteam", "{}", { signature: "sha256=bad", headers: { "x-forwarded-for": ADDRESS } });
 
 const loggedFields = () => errors.mock.calls.map(([line]: unknown[]) => JSON.parse(String(line)).fields as unknown);
 
@@ -60,7 +54,7 @@ describe("a counter row that stays locked", () => {
     await holder.query(`SELECT 1 FROM "RateLimit" FOR UPDATE`);
 
     const [webhook, update] = await Promise.all([
-      POST(badDelivery()),
+      send(badDelivery()),
       postUpdate(owner.id, { teamId: team.id, body: "Auth works." }, testDeps()),
     ]);
 
@@ -96,7 +90,7 @@ describe("a pool with no free connection", () => {
     );
     try {
       await vi.waitFor(() => expect(held).toBe(PG_POOL_MAX));
-      expect((await POST(badDelivery())).status).toBe(401);
+      expect((await send(badDelivery())).status).toBe(401);
     } finally {
       free();
       await Promise.all(holders);

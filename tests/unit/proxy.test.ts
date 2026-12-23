@@ -22,8 +22,8 @@ describe("proxy matcher", () => {
   const matcher = new RegExp(`^${config.matcher[0]}$`);
 
   it("never runs for the GitHub webhook route (no session, no redirect, body not buffered)", () => {
-    expect(matcher.test("/api/webhooks/github")).toBe(false);
-    expect(isProtectedPath("/api/webhooks/github")).toBe(false);
+    expect(matcher.test("/api/webhooks/github/cm5team")).toBe(false);
+    expect(isProtectedPath("/api/webhooks/github/cm5team")).toBe(false);
   });
 
   it("still runs for pages", () => {

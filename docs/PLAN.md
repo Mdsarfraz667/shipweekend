@@ -47,7 +47,7 @@ Browser ──▶ Next.js route (RSC page)  ──▶ src/server/queries/*   ─
 | `Notification` (F-13) | id, userId, `type` enum, ideaId?, teamId?, actorId?, createdAt, readAt? | idx(userId, readAt, createdAt); FKs cascade, actor SET NULL | In-app notifications, written in the event's transaction (D-021). |
 
 Later phases (not built, not blocked):
-- **Webhooks**: built in F-16 (`RepoEvent`, `POST /api/webhooks/github`, D-024).
+- **Webhooks**: built in F-16 (`RepoEvent`, `POST /api/webhooks/github/[teamId]`, D-024, D-034).
 - **Matching**: skills/stack are `text[]`, timezone is an IANA string, experience level is an enum — all queryable.
 - **Live updates**: `ProgressUpdate`/`Task` have `createdAt` + ids, ready for polling or SSE.
 
@@ -68,7 +68,7 @@ Later phases (not built, not blocked):
 | `/demos` | everyone | Gallery, paginated |
 | `/demos/[id]` | everyone | Demo detail |
 | `/notifications` | signed-in | Own notifications, newest first; mark read (F-13) |
-| `POST /api/webhooks/github` | GitHub (no session) | Route handler: HMAC-signed `ping`/`push`/`pull_request` deliveries → `RepoEvent` (F-16) |
+| `POST /api/webhooks/github/[teamId]` | GitHub (no session) | Route handler, one URL and secret per team (D-034): HMAC-signed `ping`/`push`/`pull_request` deliveries → `RepoEvent` (F-16) |
 | `GET /api/teams/[id]/live` | everyone (no session; the team page is public) | Route handler: Server-Sent Events stream of an opaque team version only; the page calls `router.refresh()` on a change (F-17, D-025) |
 
 ## 4. Server actions and permission checks
@@ -88,7 +88,8 @@ Later phases (not built, not blocked):
 | `postUpdate` | team member |
 | `submitDemo` | team member; team STARTED or SHIPPED; before weekend closes; upsert on teamId |
 | `markNotificationRead` / `markAllNotificationsRead` | signed in; conditional update on `userId` from the session; another user's id → NOT_FOUND |
-| `recordRepoEvent` (webhook route) | no user: valid `X-Hub-Signature-256` over the raw body with the app secret; repository matches a STARTED/SHIPPED team's `repoUrl`; DB unique(deliveryId, teamId) |
+| `recordRepoEvent` (webhook route) | no user: valid `X-Hub-Signature-256` over the raw body with the secret of the team in the URL; that team is STARTED/SHIPPED and the repository matches its `repoUrl`; DB unique(deliveryId, teamId) |
+| `revealWebhookSecret` | owner only; 20 an hour (D-034) |
 | `confirmParticipation` | team member; subject is another member; weekend ended; team started; once per (team, confirmer, subject) (DB unique + CHECK) |
 
 ## 5. GitHub experience gate

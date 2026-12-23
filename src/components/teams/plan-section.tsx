@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { GOAL_PREFIX } from "@/config/teams";
 import type { TeamPage } from "@/server/queries/teams";
+import { ConnectRepoActivity, type WebhookSetup } from "./connect-repo-activity";
 import { ExternalLink } from "./external-link";
 import { GoalForm } from "./goal-form";
 import { LinksForm } from "./links-form";
-import { ConnectRepoActivity, type WebhookSetup } from "./repo-activity";
 import { StartTeamForm } from "./start-team-form";
 
 type PlanSectionProps = { team: TeamPage["team"]; isOwner: boolean };
@@ -83,7 +83,7 @@ export function LinksSection({ team, isOwner, isMember, webhook }: LinksSectionP
         </dd>
       </dl>
       {isOwner ? <LinksForm teamId={team.id} repoUrl={team.repoUrl} chatUrl={team.chatUrl} /> : null}
-      {isOwner ? <ConnectRepoActivity hasRepoUrl={Boolean(team.repoUrl)} webhook={webhook} /> : null}
+      {isOwner ? <ConnectRepoActivity key={team.id} teamId={team.id} hasRepoUrl={Boolean(team.repoUrl)} webhook={webhook} /> : null}
     </section>
   );
 }

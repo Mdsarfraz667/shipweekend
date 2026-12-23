@@ -349,8 +349,9 @@ model Notification {
 }
 
 /// F-16 repository activity from a signed GitHub webhook delivery (docs/DECISIONS.md D-024).
-/// Only short, validated fields are kept; the raw payload is never stored. One delivery can
-/// match several teams that share a repository, so the delivery id is unique per team.
+/// Only short, validated fields are kept; the raw payload is never stored. Each team has its own
+/// webhook and secret (D-034), and the delivery id is chosen by the sender, so it is unique per
+/// team: one team's delivery can never block another team's row.
 model RepoEvent {
   id            String        @id @default(cuid())
   teamId        String
