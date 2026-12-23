@@ -109,7 +109,7 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 
 | Name | What it is for | Required? | Example (placeholder) |
 |---|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection used by the app and every `pnpm db:*` script. | Yes | `postgresql://postgres:postgres@localhost:5432/shipweekend_dev` |
+| `DATABASE_URL` | PostgreSQL connection used by the app and every `pnpm db:*` script. Use a direct URL, not a PgBouncer-style pooled one (D-031). | Yes | `postgresql://postgres:postgres@localhost:5432/shipweekend_dev` |
 | `TEST_DATABASE_URL` | Base database for Vitest. Inside a git worktree `.worktrees/<name>` the tests use `<db>_<name>`; Playwright uses `<db>_e2e[_<name>]`. Tests wipe these databases. | Yes for tests | `postgresql://postgres:postgres@localhost:5432/shipweekend_test` |
 | `AUTH_SECRET` | Signs and encrypts the Auth.js session cookie (JWT). | Yes | output of `openssl rand -base64 32` |
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
@@ -341,7 +341,8 @@ Server code logs through `createLogger(scope)` in `src/lib/logger.ts`; ESLint re
 `console` elsewhere in `src/`. Production writes one JSON object per line to stdout/stderr,
 development a readable line. `LOG_LEVEL` sets the threshold. Secrets, tokens, cookies,
 signatures, request bodies and email addresses are removed first (`src/lib/log-redact.ts`).
-Next.js also prints uncaught errors itself, unredacted, next to our line. See D-031.
+Next.js also prints uncaught errors itself, unredacted, next to our line. See D-031, also for
+the time limits on database connections (`src/config/database.ts`).
 
 ## Backups
 
