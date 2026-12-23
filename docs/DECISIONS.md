@@ -470,7 +470,7 @@ replaces the expression `process.env.APP_BUILD_KIND` with a literal in the compi
 | e2e | `pnpm build:e2e` | `.next-e2e` | when switched on **and** the runtime guards below hold |
 | production | `pnpm build` | `.next` | never |
 
-**The guards.** Each one works without the others:
+**The guards.** Several, so that one mistake is not enough:
 1. The value is compiled in. No runtime variable is read to decide it.
 2. `pnpm build` and `pnpm start` clear `E2E_BUILD`, so a value left in the environment or in
    `.env` does not change them.
