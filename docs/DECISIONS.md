@@ -646,6 +646,13 @@ the live routes are limited. The audit of every entry point is in
   restart clears it. A client with more than 10,000 addresses (one IPv6 /48 has 65,536 /64
   networks) can push out the counts of other signed-out viewers. That is acceptable for a cheap
   read; the limits that guard writes and calls to GitHub stay in PostgreSQL.
+- **Unsubscribe links: only wrong tokens count**, 60 per 10 minutes per address, for
+  `POST /api/unsubscribe` (429) and the `/unsubscribe` page together (the page shows the message;
+  a page cannot set the status). A valid token is never counted or refused, even when its address
+  has used up the budget, because mail scanners open links and unsubscribing must always work.
+  Counted in memory: a wrong token costs one HMAC and no database read, so a counter in
+  PostgreSQL would give a flood the database work it does not have now. It does not make guessing
+  harder in practice (the signature is 256 bits); it stops loops.
 - **Sign-in has two doors.** The forms call Auth.js inside the server action, and `/api/auth/*`
   calls it over HTTP. Both use the same rules, so going around the form does not help. The test
   sign-in has its own rule (3000 per 10 minutes). It is used only while `isTestLoginEnabled()`
@@ -856,5 +863,5 @@ signature does not give); unsubscribing on GET (scanners would do it).
 Known limits: a title can still mislead in words alone, without a link ("Your account is locked").
 No real provider has sent a message, so delivery, spam placement and the one-click
 headers are untested in a real mailbox. Changing `AUTH_SECRET` invalidates the links in emails
-already sent. The stored address is not refreshed when it changes on GitHub. `/api/unsubscribe`
-has no rate limit of its own.
+already sent. The stored address is not refreshed when it changes on GitHub. Wrong tokens
+are limited per address, valid ones are not (D-030).

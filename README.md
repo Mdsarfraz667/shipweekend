@@ -417,21 +417,22 @@ Security notes:
 | Post a team update | 30 an hour | user |
 | Add a team task | 60 an hour | user |
 | GitHub webhook deliveries | 300 a minute | client address |
+| Open or send an unsubscribe link with a wrong token | 60 in 10 minutes; valid links have no limit | client address |
 | Open a live stream | 30 a minute (signed out: 150) | user (signed out: client address) |
 | Poll for live updates | 60 a minute (signed out: 300) | user (signed out: client address) |
 
 Forms show a message that says when to try again; routes answer 429 with `Retry-After`.
 Numbers: `src/config/rate-limits.ts`. Every limited entry point calls `enforceRateLimit`
 (`src/server/rate-limit/guard.ts`). Counters live in the `RateLimit` table, so the limits
-hold across several server instances. The two live limits are the exception: they are counted
-in memory in each server process, so that polling costs no database write.
+hold across several server instances. The live and unsubscribe limits are the exception: they
+are counted in memory in each server process, because the check would cost more than the work.
 
 **Before going live:** put the app behind a proxy that sets or appends `X-Forwarded-For`,
 make sure it cannot be reached around that proxy, and set `TRUSTED_PROXY_HOPS`. Otherwise
 the per-address limits can be avoided, or one visitor can use up everybody's. With an invalid
-value the server prints an error at start-up and answers every request with 500; a wrong number shows only as `rate-limit` log lines
-("refusing calls", at most one per rule per minute). With several servers, keep their clocks in
-sync.
+value the server prints an error at start-up and answers every request with 500; a wrong number
+shows only as `rate-limit` log lines ("refusing calls", at most one per rule per minute). With
+several servers, keep their clocks in sync.
 
 Reasons and rejected options: `docs/DECISIONS.md` D-030. What is not limited:
 `docs/notes/22-rate-limiting.md`.

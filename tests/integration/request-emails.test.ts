@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEND_TIMEOUT_MS } from "@/config/email";
+import { RATE_LIMITS } from "@/config/rate-limits";
 import { db } from "@/server/db";
 import { createConsoleSender, type EmailMessage, type EmailSender } from "@/server/email/sender";
 import { withRequestEmails, type RequestEmailQueue } from "@/server/email/request-emails";
@@ -52,6 +53,16 @@ describe("who is emailed", () => {
     expect(email.sent[0]!.text).toContain(`${ORIGIN}/ideas/${s.idea.id}`);
     expect(email.sent[0]!.text).toContain(`${ORIGIN}/unsubscribe?token=${s.owner.id}.`);
     expect(email.sent[0]!.text).not.toContain("my secret pitch");
+  });
+
+  it("sends no email for a request refused by the rate limit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await setup();
+    const { limit } = RATE_LIMITS.joinRequest;
+    for (let i = 0; i < limit; i += 1) await requestToJoin(s.requester.id, { ideaId: "missing", roleSlotId: "missing" }, testDeps());
+    const email = recordingEmail();
+    expect(await ask(s, email)).toMatchObject({ ok: false, error: { code: "RATE_LIMITED" } });
+    expect(email.sent).toEqual([]);
   });
 
   it("emails the requester on accept", async () => {

@@ -1,10 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The page reads the client address; outside a request Next.js has no headers to give.
+const page = vi.hoisted(() => ({ headers: new Headers() }));
+vi.mock("next/headers", () => ({ headers: async () => page.headers }));
+
 import { POST } from "@/app/api/unsubscribe/route";
 import UnsubscribePage from "@/app/unsubscribe/page";
 import { db } from "@/server/db";
 import { signUnsubscribeToken } from "@/server/email/unsubscribe-token";
 import { updateEmailPreference } from "@/server/services/email-preference";
+import { RATE_LIMITS } from "@/config/rate-limits";
+import { invalidTokenLimiter } from "@/server/email/unsubscribe-limit";
 import { resetDb } from "../setup/reset-db";
 import { createUser, testDeps } from "../factories";
 
@@ -21,11 +28,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function post(token: string, body: string): Promise<Response> {
+function post(token: string, body: string, address = "203.0.113.1"): Promise<Response> {
   return POST(
     new Request(`http://localhost/api/unsubscribe?token=${encodeURIComponent(token)}`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": address },
       body,
     }),
   );
@@ -148,5 +155,54 @@ describe("unsubscribe link", () => {
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain("secret db detail");
     expect(log).toHaveBeenCalled();
+  });
+});
+
+describe("limit on wrong unsubscribe tokens", () => {
+  const { limit, windowSeconds } = RATE_LIMITS.unsubscribeInvalid;
+  const WRONG = `someone.${"A".repeat(43)}`;
+
+  /** Each test uses its own address, because the counters live in this process. */
+  async function useUpBudget(address: string): Promise<void> {
+    for (let i = 0; i < limit; i += 1) expect((await post(WRONG, ONE_CLICK, address)).status).toBe(400);
+  }
+
+  it("answers 429 with Retry-After after the limit, from the page's form too; another address is fine", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await useUpBudget("203.0.113.10");
+    for (const body of [ONE_CLICK, PAGE_FORM]) {
+      const refused = await post(WRONG, body, "203.0.113.10");
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(Number(refused.headers.get("retry-after"))).toBeLessThanOrEqual(windowSeconds);
+    }
+    expect((await post(WRONG, ONE_CLICK, "203.0.113.11")).status).toBe(400);
+    expect(await db.rateLimit.count()).toBe(0);
+  });
+
+  it("never refuses or counts a valid token, even after the budget is spent", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const address = "203.0.113.20";
+    page.headers = new Headers({ "x-forwarded-for": address });
+    const user = await createUser();
+    const token = signUnsubscribeToken(user.id, SECRET);
+    for (let i = 0; i <= limit; i += 1) expect(await renderPage(token)).toContain("Turn off emails</button>");
+    // None of those were counted: the whole budget is still there.
+    await useUpBudget(address);
+    expect((await post(WRONG, ONE_CLICK, address)).status).toBe(429);
+    expect(await renderPage(WRONG)).toContain("Too many");
+
+    expect(await renderPage(token)).toContain("Turn off emails</button>");
+    expect((await post(token, ONE_CLICK, address)).status).toBe(200);
+    expect((await post(signUnsubscribeToken("deleted", SECRET), ONE_CLICK, address)).status).toBe(200);
+    expect(await wantsEmail(user.id)).toBe(false);
+  });
+
+  it("lets the request through when the limiter fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(invalidTokenLimiter, "limit").mockRejectedValue(new Error("broken"));
+    expect((await post(WRONG, ONE_CLICK, "203.0.113.30")).status).toBe(400);
+    expect(await renderPage(WRONG)).toContain("This link does not work");
+    expect(log).toHaveBeenCalledOnce();
   });
 });

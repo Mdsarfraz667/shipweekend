@@ -1,6 +1,6 @@
 import "server-only";
 import { createHmac, hkdfSync, randomBytes } from "node:crypto";
-import { trustedProxyHops } from "@/config/env";
+import { authSecret, trustedProxyHops } from "@/config/env";
 import { clientIp } from "@/lib/client-ip";
 
 /** Keeps this key apart from every other key derived from AUTH_SECRET. */
@@ -15,7 +15,7 @@ const fallbackSecret = randomBytes(KEY_BYTES);
  * address. A plain hash would not do: all IPv4 addresses can be tried in minutes.
  */
 export function addressSubject(address: string): string {
-  const key = hkdfSync("sha256", process.env.AUTH_SECRET || fallbackSecret, "", KEY_INFO, KEY_BYTES);
+  const key = hkdfSync("sha256", authSecret() ?? fallbackSecret, "", KEY_INFO, KEY_BYTES);
   return createHmac("sha256", Buffer.from(key)).update(address).digest("hex").slice(0, SUBJECT_LENGTH);
 }
 

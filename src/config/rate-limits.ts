@@ -42,6 +42,15 @@ export const RATE_LIMITS = {
     message: "Too many requests.",
   },
 
+  /** Links with a wrong token only, counted in memory: a valid link always works (D-033). */
+  unsubscribeInvalid: {
+    name: "unsubscribe-invalid",
+    limit: 60,
+    windowSeconds: 10 * MINUTE,
+    onError: "allow",
+    message: "Too many unsubscribe links that do not work.",
+  },
+
   // Per signed-in user.
   postIdea: {
     name: "post-idea",
