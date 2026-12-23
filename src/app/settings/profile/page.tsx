@@ -4,10 +4,11 @@ import { redirect } from "next/navigation";
 import { toFormValues } from "@/components/profile/form-values";
 import { GateSlot } from "@/components/profile/gate-slot";
 import { ProfileForm } from "@/components/profile/profile-form";
-import { EmailPreferenceForm } from "@/components/settings/email-preference-form";
+import { EmailSettingsSection } from "@/components/settings/email-settings-section";
 import { Card } from "@/components/ui";
 import { timeZones } from "@/config/profile";
 import { requireUser } from "@/server/auth/session";
+import { getDeps } from "@/server/deps";
 import { getGateView } from "@/server/gate/check";
 import { getEditableProfile, getEmailSettings } from "@/server/queries/profile";
 
@@ -42,19 +43,12 @@ export default async function ProfileSettingsPage() {
     </section>
   );
   const emailSection = (
-    <section key="email-settings" aria-labelledby="email-settings-heading">
-      <Card className="space-y-4">
-        <h2 id="email-settings-heading" className="text-xl">
-          Emails
-        </h2>
-        <p className="text-ink-muted [overflow-wrap:anywhere]">
-          {emailSettings.email
-            ? `Emails go to ${emailSettings.email}, the address from your GitHub account.`
-            : "We have no email address from your GitHub account, so no emails are sent."}
-        </p>
-        <EmailPreferenceForm enabled={emailSettings.emailNotifications} />
-      </Card>
-    </section>
+    <EmailSettingsSection
+      key="email-settings"
+      available={getDeps().email !== null}
+      email={emailSettings.email}
+      enabled={emailSettings.emailNotifications}
+    />
   );
 
   return (

@@ -44,7 +44,8 @@ test("the email switch works by keyboard and keeps its value", async ({ page, db
   const section = page.getByRole("region", { name: "Emails" });
   const box = section.getByRole("checkbox", { name: "Email me about join requests" });
   await expect(box).toBeChecked(SLOW);
-  await expect(section).toContainText(address);
+  // A production build has no provider yet, so it must not name the address as a destination.
+  await expect(section).toContainText(new RegExp(`Emails go to ${address}|Email notifications are not available yet`));
   await audit(page, /^Profile settings/);
 
   for (const on of [false, true]) {
