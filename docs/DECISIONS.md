@@ -124,7 +124,7 @@ decline, edit and close for one team run one after another and each re-reads und
   tests/integration/teams-start-lock.test.ts (both queue orders behind a held lock, and 20
   concurrent start+accept iterations).
 - `updateIdea` / `closeIdea` (src/server/services/ideas.ts, `loadForOwnerChange`):
-  the Team row lock before checking owner, OPEN and FORMING. Since D-028 this is the same
+  take the Team row lock before checking owner, OPEN and FORMING. Since D-028 this is the same
   `lockTeam` helper, with the same lock timeout and transaction settings.
 Note: docs/notes/06-join.md still lists "closeIdea does not take the team lock" as a known
 residual; the code on main does take it, so that residual no longer applies.

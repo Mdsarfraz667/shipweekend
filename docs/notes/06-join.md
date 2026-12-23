@@ -2,8 +2,8 @@
 
 > **Update 2026-12-23 (11d):** the "Known residual" about `closeIdea` near the end is no
 > longer true. `closeIdea` (`src/server/services/ideas.ts`) locks the Team row first
-> (in `loadForOwnerChange`, shared with idea edit), so it is serialised with accept, decline and start. Since integration
-> part B it also declines every PENDING request of the idea in the same transaction
+> (in `loadForOwnerChange`, shared with idea edit), so it is serialised with accept, decline
+> and start. Since integration part B it also declines every PENDING request of the idea in the same transaction
 > (`docs/notes/11b-integration.md`). Since D-028 it takes the lock through `lockTeam`, with
 > the same 5-second `lock_timeout` as accept and start.
 
