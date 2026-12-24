@@ -25,7 +25,8 @@ const SECRET_ENV_NAMES = [
   "BACKUP_DATABASE_URL",
   "RESTORE_DATABASE_URL",
   "AUTH_SECRET",
-  // Auth.js reads these while a secret is being rotated.
+  // Auth.js uses these only when AUTH_SECRET is unset, and the app never reads them. Hidden all the
+  // same: whoever sets one puts a real, perhaps older, secret in it.
   "AUTH_SECRET_1",
   "AUTH_SECRET_2",
   "AUTH_SECRET_3",
