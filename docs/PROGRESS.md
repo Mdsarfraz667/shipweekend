@@ -885,7 +885,40 @@ rewrite that user's stored gate numbers, in development and e2e builds only, and
 on a database with a dev/test name.
 
 **Not done that the standing rules ask for:** test coverage was not measured as a
-percentage. Item 3 and the lock follow-ups were reviewed by agents their builders
-started, not by one I started; items 1, 2, 4, 5, 6 and 7 had a reviewer I started.
+percentage. Items 1 to 7 each had a reviewer the orchestrator started. The webhook fix
+(D-034) and the lock follow-ups were reviewed only by an agent their own builder
+started, plus a read of the new route and key derivation by the orchestrator. The
+start-up check (D-035) and `docs/DEPLOY.md` had no separate reviewer; the orchestrator
+read the guide's OAuth section, checklist, rollback and known limits. The flaky-test
+and layout fixes had no separate reviewer.
 
-The final verification output for the tagged commit is in the next entry.
+### Final verification (GitHub Actions run 51476676330, `main` at d5ed847)
+
+The `v1.8-launch-ready` tag sits on the docs commit directly after d5ed847; no code
+differs. Local Playwright in the main checkout was not run, because the owner's dev
+server holds port 3000 there; CI is the gate.
+
+```
+pnpm lint                 -> passed
+pnpm typecheck            -> passed
+pnpm test                 -> Test Files  107 passed (107)
+                             Tests  1491 passed (1491)
+pnpm build                -> passed
+pnpm test:e2e             -> 313 passed (11.5m), 4 skipped, 0 flaky   (next dev)
+pnpm test:e2e:prod        -> 313 passed (5.8m), 4 skipped, 0 flaky    (production build)
+pnpm check:prod-guards    -> step passed (48 PASS / 0 FAIL / 0 SKIP on the last branch run)
+```
+
+The 4 skipped tests are keyboard-navigation tests that run on the desktop project only.
+
+Secret scan on d5ed847 (36 refs, 291 commits; real values compared without printing):
+
+```
+AUTH_SECRET (length 55): history lines=0 tracked files=0
+AUTH_GITHUB_ID (length 20): history lines=0 tracked files=0
+AUTH_GITHUB_SECRET (length 40): history lines=0 tracked files=0
+GITHUB_WEBHOOK_SECRET: not set in the local .env, nothing to compare
+pattern gh[pousr]_..., github_pat_...: 1 added line each, both made-up fixtures in tests/unit/logger.test.ts
+pattern Ov23..., BEGIN ... PRIVATE KEY, AKIA..., re_...: 0 added lines each
+tracked env files: .env.example only (placeholders)
+```
