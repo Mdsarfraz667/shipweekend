@@ -101,8 +101,8 @@ Smaller choices: account age counts UTC calendar days (an account created 23:30 
   - *Make GitHub fail so the old PASSED stays* — an error becomes ERROR, which blocks.
   - *Choose a GitHub login like `x is:private`* — rejected by the login pattern in the
     Zod schema; the query also goes in a variable.
-  - *Use mock mode in production* — `githubApiMode()` returns `live` whenever
-    `NODE_ENV=production`; `/dev/gate-preview` 404s unless test sign-in is enabled.
+  - *Use mock mode in production* — `githubApiMode()` returns `live` in
+    every normal production build (D-032); `/dev/gate-preview` 404s unless test sign-in is enabled.
   - *Inflate numbers* — the numbers come from GitHub with the user's own token; a user
     could still farm trivial merged PRs in their own repos. That is a policy limit of the
     rule, not something this code can detect.

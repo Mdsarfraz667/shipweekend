@@ -3,19 +3,41 @@
  * they can be unit-tested and read from config files.
  */
 
+import { devDatabaseProblem } from "./test-database";
+import { BUILD_KIND, e2eEnvProblem, type BuildKind } from "./e2e-build";
+
 type EnvLike = Readonly<Record<string, string | undefined>>;
 
 /**
- * Test sign-in (username only, no GitHub) is available only when explicitly
- * enabled AND the app is not a production build. See docs/DECISIONS.md D-006.
+ * May this process use test-only features (test sign-in, mock GitHub) at all?
+ * `build` is compiled in (D-032), so in a normal production build the answer is no
+ * whatever the environment says, NODE_ENV included. Development needs a development or
+ * test database, because the test sign-in can take over and change any user in it. An e2e
+ * build also needs that database and AUTH_URL to be local.
  */
-export function isTestLoginEnabled(env: EnvLike = process.env): boolean {
-  return env.ENABLE_TEST_LOGIN === "true" && env.NODE_ENV !== "production";
+function testFeaturesAllowed(env: EnvLike, build: BuildKind): boolean {
+  if (build === "development") return env.NODE_ENV !== "production" && devDatabaseProblem(env.DATABASE_URL) === null;
+  if (build === "e2e") return e2eEnvProblem(env) === null;
+  return false;
 }
 
-/** "mock" GitHub API is honoured only outside production. */
-export function githubApiMode(env: EnvLike = process.env): "live" | "mock" {
-  if (env.NODE_ENV === "production") return "live";
+/**
+ * Test sign-in (username only, no GitHub) is available only when explicitly
+ * enabled AND the build allows test features. See docs/DECISIONS.md D-006, D-032.
+ */
+export function isTestLoginEnabled(env: EnvLike = process.env, build: BuildKind = BUILD_KIND): boolean {
+  return env.ENABLE_TEST_LOGIN === "true" && testFeaturesAllowed(env, build);
+}
+
+/** Development only: why a requested test sign-in is off because of the database; null otherwise. */
+export function testLoginRefusal(env: EnvLike = process.env, build: BuildKind = BUILD_KIND): string | null {
+  if (build !== "development" || env.ENABLE_TEST_LOGIN !== "true") return null;
+  return devDatabaseProblem(env.DATABASE_URL);
+}
+
+/** "mock" GitHub API follows the same rules as the test sign-in. */
+export function githubApiMode(env: EnvLike = process.env, build: BuildKind = BUILD_KIND): "live" | "mock" {
+  if (!testFeaturesAllowed(env, build)) return "live";
   return env.GITHUB_API_MODE === "mock" ? "mock" : "live";
 }
 

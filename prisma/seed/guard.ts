@@ -5,17 +5,13 @@
  * 1. NODE_ENV=production → refuse, whatever the database is called.
  * 2. The name of the database the client is actually connected to (asked from
  *    PostgreSQL with `SELECT current_database()`, not parsed from an env variable)
- *    must contain `dev`, `development`, `local` or `test` as a whole word between
- *    `_`/`-` separators or the ends: `shipweekend_dev`, `shipweekend_test_profile`,
- *    `local-shipweekend` pass; `shipweekend`, `prod`, `devops_db` do not. Test
- *    databases are allowed so the integration test can run the real seed.
+ *    must pass the shared rule in src/config/test-database.ts. Test databases are
+ *    allowed so the integration test can run the real seed.
  */
 
-const DEV_DATABASE_NAME = /(^|[_-])(dev|development|local|test)([_-]|$)/i;
+import { isDevDatabaseName } from "../../src/config/test-database";
 
-export function isDevDatabaseName(name: string): boolean {
-  return DEV_DATABASE_NAME.test(name);
-}
+export { isDevDatabaseName };
 
 export type SeedEnv = Readonly<{ NODE_ENV?: string }>;
 

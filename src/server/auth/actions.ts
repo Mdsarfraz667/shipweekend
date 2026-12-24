@@ -36,7 +36,8 @@ export async function testSignIn(
   _prev: TestSignInState,
   formData: FormData,
 ): Promise<TestSignInState> {
-  if (!isTestLoginEnabled()) return { message: "Test sign-in is disabled." };
+  // The literal comparison removes the rest of this function from a normal build (D-032).
+  if (process.env.APP_BUILD_KIND === "production" || !isTestLoginEnabled()) return { message: "Test sign-in is disabled." };
 
   const parsed = testLoginSchema.safeParse({
     username: formData.get("username"),

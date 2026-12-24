@@ -640,6 +640,37 @@ are unmerged, and continue from there without redoing merged work.
   ever been received. The builder could not run Playwright locally after the last merge
   of `main` (a safety check blocked its lock command and it did not retry); CI ran the
   full suite on that code.
+  CI on `main` after this merge (87b490a): 303 Playwright passed / 4 skipped, 0 flaky.
+- 2026-12-24 07:20 — Launch item 4 merged (feat/24-e2e-production-build, D-032).
+  The Playwright suite now runs twice, locally and in CI: against the dev server
+  (`pnpm test:e2e`) and against a production build (`pnpm test:e2e:prod`, which runs
+  `pnpm build:e2e` into `.next-e2e` and `next start`). The build kind
+  (`APP_BUILD_KIND`: production, e2e or development) is compiled in by `next.config.ts`,
+  so a run-time variable cannot change it. A normal `pnpm build` contains no test
+  sign-in form, no Credentials provider, no mock GitHub client and no test banner.
+  **Security hole closed:** before this, `isTestLoginEnabled()` read `NODE_ENV` at run
+  time, so a normal production build started with `NODE_ENV=development
+  ENABLE_TEST_LOGIN=true GITHUB_API_MODE=mock` let anyone sign in as anyone (reproduced
+  on `main` twice, by the builder and by the guide's author). Nothing was deployed.
+  An e2e build refuses to build or start unless the database is on a loopback host with
+  a dev/test name and `AUTH_URL` is local; it listens on localhost only and shows a
+  banner. `pnpm check:prod-guards` (48 checks, in CI) builds a normal build with hostile
+  variables, searches the compiled files, probes the sign-in routes and actions, checks
+  that the e2e server does not answer on the LAN address, and fails on CI if its control
+  is skipped. In development the test sign-in and mock GitHub now also need a dev/test
+  database name; otherwise the server starts with them off and logs one warning. The
+  owner's local database name passes. What differed on the production build and was
+  fixed: `/dev/gate-preview` answered 200 and now answers 404; a stale `.next-e2e` broke
+  the normal build's type check (the e2e build has its own tsconfig); after item 3
+  merged, the guard caught the test provider's name back in the normal build (the
+  sign-in itself still did not work) and that was fixed. Independent security review:
+  could not reach the test sign-in in a normal build; its five smaller findings are all
+  fixed. Branch CI with `main` merged in: 1461 Vitest tests, guards 48 PASS / 0 FAIL,
+  Playwright 313 passed / 4 skipped / 0 flaky on each target. CI now takes about 25
+  minutes (limit 40). Still open: `next start` run by hand with `E2E_BUILD=true` and
+  without `-H localhost` listens on every address (D-032 says so); a database name that
+  passes the rule can still be a real database; `join-race.test.ts` failed once locally
+  under heavy load and never again, cause not found.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
