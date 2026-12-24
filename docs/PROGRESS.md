@@ -47,6 +47,7 @@ Database: Homebrew PostgreSQL 16 on localhost:5432 is running. Databases
 | 16 | GitHub webhook repo activity (F-16) | **merged**, tagged `v1.5-webhooks` | feat/16-webhooks | 1a7f776 |
 | 17 | Live team updates (F-17) | **merged**, tagged `v1.6-live-team` | feat/17-live-team | 753b23e |
 | 18 | A weekend that has passed (F-18) | **merged**, tagged `v1.7-missed-weekend` | feat/18-missed-weekend | a50df21 |
+| 19 | Launch-readiness pass: 8 items, no new product features (D-027 to D-035) | **merged**, tagged `v1.8-launch-ready`; see "Launch readiness" below | fix/19, fix/20, feat/21 to feat/25, test/26, fix/27, docs/28, fix/29 | see the log |
 | 11 | Seed, README, a11y/responsive, full-flow Playwright, secret scan | **merged**: integration A (140821f), seed + docs (1552485), integration B + full-flow test (5e92892), lock-test fix (b54fdb3), a11y pass (b1887d5). Manual browser pass done, its fixes merged (9c2e289). Tagged `v1-core` | feat/11a…11d, fix/manual-pass | 9c2e289 |
 
 ## Definition of done (from the original brief, "ShipWeekend build prompts.pdf")
@@ -671,6 +672,33 @@ are unmerged, and continue from there without redoing merged work.
   without `-H localhost` listens on every address (D-032 says so); a database name that
   passes the rule can still be a real database; `join-race.test.ts` failed once locally
   under heavy load and never again, cause not found.
+  CI on `main` after this merge (0418faf): Playwright 313 passed / 4 skipped / 0 flaky on
+  the dev server and the same on the production build.
+- 2026-12-24 08:10 — Launch item 8 merged (docs/28-deploy-guide, D-035).
+  `docs/DEPLOY.md` (751 lines): what a deployment needs; every environment variable
+  with what happens when it is missing or wrong (most of it observed on a local
+  production build, not read from the code); variables that must not be set; the
+  production GitHub OAuth app and its callback URL
+  `https://<your-domain>/api/auth/callback/github`; the per-team webhook and the app
+  secret; database users, TLS, migration steps and what to do when one fails; build and
+  start; proxy settings and `TRUSTED_PROXY_HOPS`; health and logs; email; security
+  notes; a go-live checklist where each item has a command or an observation; rollback;
+  and a list of what was never done. Every variable name was cross-checked both ways
+  against the code. Writing the guide found defects, handled as follows: the cross-team
+  webhook forgery (fixed, D-034, entry above); missing sign-in settings passed start-up
+  with `/health` at 200 — a production build now refuses to start when `DATABASE_URL`,
+  `AUTH_SECRET` (32 characters or more, and not the `.env.example` placeholder),
+  `AUTH_URL` (https, no path), `AUTH_GITHUB_ID` or `AUTH_GITHUB_SECRET` is missing or
+  malformed, naming all of them at once (D-035; development and e2e builds are not
+  affected); a wrong code comment about rotating `AUTH_SECRET`; wrong `AUTH_TRUST_HOST`
+  text in three docs; the false sentence that CI had never run. Branch CI with `main`
+  merged in: 1491 Vitest tests, guards 48 PASS / 0 FAIL / 0 SKIP, Playwright 313 passed
+  / 4 skipped / 0 flaky on each target. Worth knowing: a refused start does not exit;
+  the process stays up and every address, `/health/live` included, answers 500, and
+  Next prints `Ready` before the error. `pnpm start` on a developer machine now needs a
+  real `AUTH_SECRET` and non-empty GitHub values (`pnpm dev` does not).
+  `pnpm install --prod` fails because the build needs dev dependencies; documented, not
+  changed.
 
 ## Manual browser pass (2026-12-23, on main at b1887d5)
 
@@ -803,3 +831,61 @@ the other team writers use the shared lock timeout (D-028); unknown ids answer a
 404 (D-027).
 
 **In BLOCKED.md:** B-001, real GitHub sign-in needs a manual sign-in by the owner.
+
+## Launch readiness (v1.8-launch-ready, 2026-12-24)
+
+Owner instruction: no new product features after F-18; eight launch-readiness items, one
+per branch, same review and merge rules; do not deploy or change repository settings.
+**Nothing was deployed and no repository setting was changed.**
+
+| # | Item | Result | Decision |
+|---|---|---|---|
+| 1 | Unknown team, demo, idea and profile ids answer a real 404 | merged | D-027 |
+| 2 | `closeIdea` uses the shared lock timeout (and the caller check now comes before the lock) | merged | D-028 |
+| 3 | Rate-limit audit, then limits on sign-in, posting ideas, join requests, the gate re-check and the webhook (before and after are in the log entry of 03:46) | merged | D-030 |
+| 4 | Playwright against the production build as well as the dev server, with a test-only sign-in that is compiled out of normal builds | merged | D-032 |
+| 5 | A cap on open live streams per user and a fallback to polling | merged | D-029 |
+| 6 | `/health` with a database check, structured logging, backup and restore procedure | merged | D-031 |
+| 7 | Emails for join request received, accepted and declined, behind an interface with a console sender, and an unsubscribe setting | merged | D-033 |
+| 8 | `docs/DEPLOY.md` | merged | D-035 |
+
+Also merged during the pass, because the work found them: the cross-team webhook forgery
+(D-034); long words in user text overflowing most pages at phone width; the flaky axe
+title race in the tests; `toggleTask`/`assignTask` answering 500 on a lock timeout; a
+production build starting without its sign-in settings (D-035).
+
+**Security holes found and closed in this pass** (both existed on `main`, which is
+public; nothing was deployed): (1) a normal production build started with
+`NODE_ENV=development ENABLE_TEST_LOGIN=true GITHUB_API_MODE=mock` let anyone sign in as
+anyone (D-032); (2) anyone holding the app-wide webhook secret, which owners were meant
+to be given, could post false activity on any team's page (D-034).
+
+**Still for the owner, before real users:**
+
+- Regenerate the development GitHub OAuth client secret (note at the top of this file).
+- B-001: real GitHub sign-in has never been exercised. It is a step in the go-live
+  checklist of `docs/DEPLOY.md`.
+- There is no real email provider. In production no email is sent until one is written
+  behind `EmailSender` (D-033).
+- Everything under "Not verified and known limits" in `docs/DEPLOY.md`: no deployment,
+  no real webhook delivery, no real proxy or HTTPS, no pooler, no second app process,
+  no load test, backups drilled on seed data only.
+
+**Known defects and limits left open:** when a GitHub profile shows no email, the
+account's primary address is stored without checking that GitHub verified it (D-033);
+in-memory limits (live streams, live polls, wrong unsubscribe tokens) are per process;
+`createIdea` and the profile, email-setting and notification writers answer 500 on a
+statement timeout; a refused production start stays up answering 500 instead of
+exiting; an owner can post false activity on their own team's page; one team's webhook
+secret cannot be changed alone; search and public pages have no rate limit; sessions
+cannot be ended one by one; `join-race.test.ts` failed once on this laptop under heavy
+load and never again, cause not found; one process took 87 s to stop with a live stream
+open, cause not found. The test sign-in can still sign in as any existing username and
+rewrite that user's stored gate numbers, in development and e2e builds only, and only
+on a database with a dev/test name.
+
+**Not done that the standing rules ask for:** test coverage was not measured as a
+percentage. Item 3 and the lock follow-ups were reviewed by agents their builders
+started, not by one I started; items 1, 2, 4, 5, 6 and 7 had a reviewer I started.
+
+The final verification output for the tagged commit is in the next entry.
