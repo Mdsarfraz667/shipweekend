@@ -37,6 +37,9 @@ const PERMISSIVE_ENV = {
   AUTH_URL: baseUrl,
   AUTH_TRUST_HOST: "true",
   AUTH_SECRET: secret,
+  // A normal build does not start without these (D-035). Placeholders: nothing calls GitHub with them.
+  AUTH_GITHUB_ID: "guard-check-placeholder-client-id",
+  AUTH_GITHUB_SECRET: "guard-check-placeholder-client-secret",
 } as const;
 
 function report(name: string, passed: boolean, detail = ""): void {

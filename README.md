@@ -121,13 +121,13 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `TEST_DATABASE_URL` | Base database for Vitest. Inside a git worktree `.worktrees/<name>` the tests use `<db>_<name>`; Playwright uses `<db>_e2e[_<name>]`. Tests wipe these databases. | Yes for tests | `postgresql://postgres:postgres@localhost:5432/shipweekend_test` |
 | `AUTH_SECRET` | Signs and encrypts the Auth.js session cookie (JWT). | Yes | output of `openssl rand -base64 32` |
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
-| `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-id` |
-| `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
+| `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in, and always for `pnpm start` | `your-github-oauth-client-id` |
+| `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in, and always for `pnpm start` | `your-github-oauth-client-secret` |
 | `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Needs a development database name; ignored in a production build. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` in a production build. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Key from which the webhook secret of each team is derived (repo activity, D-034). Give it to nobody; it does not work as a webhook secret itself. Must be random; at least 16 characters; unset or shorter → the webhook route answers 503 and the owner sees "Webhook secret is not configured on this server". Changing it changes the secret of every team. Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
-| `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
+| `AUTH_TRUST_HOST` | Lets Auth.js take the app's address from the request when `AUTH_URL` is not set. No effect while `AUTH_URL` is set; any text counts as on, even `false`. Leave it unset in production (Playwright sets it for its own server). | No | `true` |
 | `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
 | `LOG_LEVEL` | Least severe server log lines to write: `debug`, `info`, `warn`, `error`. | No (default `info`) | `warn` |
 | `BACKUP_DATABASE_URL`, `RESTORE_DATABASE_URL` | Source and target of `scripts/backup.sh` and `scripts/restore.sh`. Set in the shell for one command, not in `.env`. | Only for those scripts | — |
@@ -137,6 +137,10 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
 | `CI` | Set by GitHub Actions; Playwright then retries once and forbids `test.only`. | Set automatically | — |
+
+A normal production build (`pnpm build`, then `pnpm start`) refuses to start when `DATABASE_URL`,
+`AUTH_SECRET` (at least 32 characters), `AUTH_URL`, `AUTH_GITHUB_ID` or `AUTH_GITHUB_SECRET` is missing or
+malformed: the log names them and every request answers 500 (D-035). `pnpm dev` does not check.
 
 ## Signing in locally
 
@@ -209,7 +213,9 @@ Usernames to try with the test sign-in (pick the matching gate option):
 | `seed-ben` | Passes | "Your request: Pending" on seed-ana's idea; owner of an open idea with one role filled |
 | `seed-kai` | Passes | Owner of a missed idea with the "Move to the next weekend" button; member of seed-eve's team; the join form on seed-ben's open idea |
 | `seed-hugo` | Fails the gate | Failing gate table on `/settings/profile`, no join form |
-| `seed-jo` | Unchecked | Gate not checked yet | It refuses to run when `NODE_ENV=production` or
+| `seed-jo` | Unchecked | Gate not checked yet |
+
+It refuses to run when `NODE_ENV=production` or
 when the connected database's name (`SELECT current_database()`) does not contain `dev`,
 `development`, `local` or `test` as a word. The summary it prints lists which usernames to
 try. Do not create real accounts whose username starts with `seed-`.
@@ -329,6 +335,7 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | Rendering | `cacheComponents` off | Next 16 default (Cache Components on) | Almost every page reads the session and database per request, so nothing would be cached, and every read would need a Suspense boundary. (D-002) |
 
 All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.md`.
+Deploying to production (nothing has been deployed yet): [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Known limits
 
@@ -336,7 +343,8 @@ All decisions with their full reasoning: `docs/DECISIONS.md` and `docs/notes/*.m
   the gate are tested with the test sign-in and a mocked GitHub client (see
   `docs/BLOCKED.md` B-001 and `docs/SETUP_FOR_HUMAN.md`). Whether the merged-PR search
   counts private repositories with `read:user` is unverified; most likely it does not.
-- **CI has never run on GitHub.** `.github/workflows/ci.yml` exists but has not been pushed.
+- **CI runs on GitHub on every push** and pull request (`.github/workflows/ci.yml`). It never talks to
+  real GitHub sign-in, and it deploys nothing.
 - **Rate limits cover only some entry points**: sign-in, posting ideas, join requests, the
   GitHub checks, team updates, new tasks, showing the webhook secret, the live routes and the webhook. Profile saves,
   edits, search and public pages have none (see "Rate limits" below).

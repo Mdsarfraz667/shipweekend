@@ -30,6 +30,9 @@ describe("register", () => {
   const LOCAL = { DATABASE_URL: "postgresql://bob:hunter2@localhost/app_test", AUTH_URL: "http://localhost:3001" };
   const REAL = { DATABASE_URL: "postgresql://bob:hunter2@localhost/app", AUTH_URL: "http://localhost:3001" };
 
+  const SETTINGS = { AUTH_SECRET: "k".repeat(44), AUTH_GITHUB_ID: "id", AUTH_GITHUB_SECRET: "client-value" };
+  const NO_SETTINGS = { DATABASE_URL: "", AUTH_URL: "", AUTH_SECRET: "", AUTH_GITHUB_ID: "", AUTH_GITHUB_SECRET: "", GITHUB_WEBHOOK_SECRET: "" };
+
   /** The module as compiled into a build of this kind. */
   async function registerOf(kind: string, env: Record<string, string>): Promise<() => void> {
     vi.resetModules();
@@ -44,8 +47,27 @@ describe("register", () => {
 
   it("starts a normal build whatever the database is called, without a word", async () => {
     const write = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await registerOf("production", { ...REAL, ENABLE_TEST_LOGIN: "true" })).not.toThrow();
+    expect(await registerOf("production", { ...REAL, ...SETTINGS, GITHUB_WEBHOOK_SECRET: "", ENABLE_TEST_LOGIN: "true" })).not.toThrow();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("refuses to start a normal build without its settings, whatever NODE_ENV says", async () => {
+    for (const NODE_ENV of ["production", "development"]) {
+      expect(await registerOf("production", { ...NO_SETTINGS, NODE_ENV })).toThrow(/DATABASE_URL.*AUTH_SECRET.*AUTH_URL.*AUTH_GITHUB_ID.*AUTH_GITHUB_SECRET/);
+    }
+  });
+
+  it("asks nothing new of development and e2e builds", async () => {
+    expect(await registerOf("development", NO_SETTINGS)).not.toThrow();
+    expect(await registerOf("e2e", { ...NO_SETTINGS, ...LOCAL })).not.toThrow();
+  });
+
+  it("starts a normal build with a short webhook secret, and warns once that webhooks are off", async () => {
+    const write = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await registerOf("production", { ...REAL, ...SETTINGS, GITHUB_WEBHOOK_SECRET: "too-short" })).not.toThrow();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(String(write.mock.calls[0][0])).toContain("GITHUB_WEBHOOK_SECRET");
+    expect(String(write.mock.calls[0][0])).not.toContain("too-short");
   });
 
   it("starts development on a real database, and says once why the test sign-in is off", async () => {
