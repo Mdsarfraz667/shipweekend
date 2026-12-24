@@ -115,7 +115,11 @@ reach it can sign in as any user, without a password.
 - `AUTH_TRUST_HOST`: not set. It has no effect while `AUTH_URL` is set (`docs/DEPLOY.md`).
 - `TEST_DATABASE_URL` is not needed in production.
 
+If a required one of these is missing or malformed, the app refuses to start: the log line
+`Failed to prepare server` names it, and every address answers 500 (D-035). Full guide: `docs/DEPLOY.md`.
+
 **How to tell it worked.**
+- `/health` answers 200.
 - `/signin` shows only "Continue with GitHub", no "Test sign-in" form.
 - `/dev/gate-preview` returns the not-found page.
 - After a GitHub sign-in, `/settings/profile` shows your real numbers (not 42 / 900).

@@ -22,8 +22,7 @@ Contents: [1 What you need](#1-what-you-need) ·
 [10 Security](#10-security-notes) ·
 [11 Go-live checklist](#11-go-live-checklist) ·
 [12 Rollback](#12-rollback) ·
-[13 Not verified](#13-not-verified-and-known-limits) ·
-[14 Build kinds (not merged yet)](#14-build-kinds-launch-item-4-not-merged-yet)
+[13 Not verified](#13-not-verified-and-known-limits)
 
 ## 1. What you need
 
@@ -32,7 +31,7 @@ Contents: [1 What you need](#1-what-you-need) ·
 | Node.js | 22 (22.12 or newer) | CI uses 22. `package.json` has no `engines` field and there is no `.nvmrc`; the lower limit is Prisma's own requirement |
 | pnpm | 12.23.0 | `packageManager` in `package.json` |
 | PostgreSQL | 16 | CI and all tests use 16; other versions are not verified |
-| A long-running Node server | `next build`, then `next start` | See below |
+| A long-running Node server | `pnpm build`, then `pnpm start` | See below |
 | A reverse proxy with HTTPS | any | The server in front of the app that visitors connect to. `next start` serves plain HTTP |
 | Outgoing HTTPS from the server | | `github.com` and `api.github.com` (sign-in, gate check), `avatars.githubusercontent.com` (profile pictures) |
 
@@ -64,24 +63,36 @@ Set these in your host's secret store or environment settings, not in a file in 
 No value in the first table is copied into the build, so one build can be used with different
 values.
 
-The app checks only `TRUSTED_PROXY_HOPS` at start-up. **A missing `AUTH_SECRET`, `AUTH_URL` or
-GitHub credential does not stop it, and `/health` still says "ok".** Go through the checklist in
-section 11 after every change here.
+**The start-up check.** When a build made with `pnpm build` starts, it checks `DATABASE_URL`,
+`AUTH_SECRET`, `AUTH_URL`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` and `TRUSTED_PROXY_HOPS` (D-035). If one
+of the first five is missing or unusable, the app **refuses to start**:
+
+- The log has one line that names every one of those five that is wrong, never its value:
+
+  ```
+  Failed to prepare server Error: … Refusing to start: AUTH_SECRET is not set: it must be a random value of at least 32 characters (openssl rand -base64 32); AUTH_GITHUB_ID is not set: it must be the client ID of the GitHub OAuth app.
+  ```
+- **The process does not end, and Next.js has already printed `Ready`.** Every address answers 500,
+  `/health` and `/health/live` too. Correct the variables and restart.
+
+A wrong `TRUSTED_PROXY_HOPS` does the same with its own message, which appears once the first five are
+right. The check looks only at the form. It cannot know whether GitHub accepts the client ID and secret,
+or whether the database answers. `pnpm build` does not run it.
 
 ### Variables to set in production
 
 | Name | Required | What it does | Form | Missing or invalid | When |
 |---|---|---|---|---|---|
-| `DATABASE_URL` | Yes | PostgreSQL connection of the app, the build and `pnpm db:*` | `postgresql://<user>:<password>@<host>:5432/<database>?sslmode=verify-full` | Missing: `pnpm build` fails; `next start` starts, but every page and `/health` answer 500 while `/health/live` answers 200; `pnpm db:deploy` fails with "Connection url is empty". Unreachable: `/health` answers 503 | Build and run |
-| `AUTH_SECRET` | Yes | Encrypts the session cookie. Keys for unsubscribe links and for stored client addresses are derived from it | output of `openssl rand -base64 32` | Missing: the app starts and public pages work, but nobody can sign in; `/api/auth/*` answers 500 and the log says `MissingSecret`. A short or weak value is **not** detected | Run |
-| `AUTH_URL` | Yes | The public address. Used for the OAuth callback, for links in emails and for the webhook payload URL shown to team owners. `https://` turns on Secure cookies | `https://<your-domain>` (no path) | Missing: sign-in fails, the log says `UntrustedHost`. Without `https://` in front: pages answer 500 "Invalid URL". With a path: `/api/auth/*` answers 400. With `http://`: cookies are not Secure | Run |
-| `AUTH_GITHUB_ID` | Yes | Client ID of the production OAuth app | text from GitHub | Missing: no error at start; the browser is sent to GitHub with `client_id=undefined` | Run |
-| `AUTH_GITHUB_SECRET` | Yes | Client secret of the production OAuth app | text from GitHub | Missing or wrong: not detected at start. GitHub should refuse the last step of sign-in (not verified) | Run |
-| `GITHUB_WEBHOOK_SECRET` | For repo activity | The value from which every team's webhook secret is calculated (section 4). Give it to nobody | output of `openssl rand -hex 32` | Missing or shorter than 16 characters: the webhook answers 503 and team owners read "Webhook secret is not configured on this server". A weak value is **not** detected | Run |
+| `DATABASE_URL` | Yes | PostgreSQL connection of the app, the build and `pnpm db:*` | `postgresql://<user>:<password>@<host>:5432/<database>?sslmode=verify-full` | Missing, or not a `postgresql://` URL: the app refuses to start. Missing: `pnpm build` and `pnpm db:deploy` ("Connection url is empty") fail too. Right form but unreachable: the app starts, `/health` answers 503 and `/health/live` 200 | Build and run |
+| `AUTH_SECRET` | Yes | Encrypts the session cookie. Keys for unsubscribe links and for stored client addresses are derived from it | output of `openssl rand -base64 32` | Missing, shorter than 32 characters, or the placeholder from `.env.example`: the app refuses to start. A long value that is easy to guess is **not** detected | Run |
+| `AUTH_URL` | Yes | The public address. Used for the OAuth callback, for links in emails and for the webhook payload URL shown to team owners. `https://` turns on Secure cookies | `https://<your-domain>` (no path) | Missing, without `https://`, or with a path: the app refuses to start. `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, to try a build on your own machine. A wrong but well-formed address is **not** detected | Run |
+| `AUTH_GITHUB_ID` | Yes | Client ID of the production OAuth app | text from GitHub | Missing: the app refuses to start. A wrong value is **not** detected; GitHub should show an error page (not verified) | Run |
+| `AUTH_GITHUB_SECRET` | Yes | Client secret of the production OAuth app | text from GitHub | Missing: the app refuses to start. A wrong value is **not** detected; GitHub should refuse the last step of sign-in (not verified) | Run |
+| `GITHUB_WEBHOOK_SECRET` | For repo activity | The value from which every team's webhook secret is calculated (section 4). Give it to nobody | output of `openssl rand -hex 32` | Missing or shorter than 16 characters: the app starts, the webhook answers 503 and team owners read "Webhook secret is not configured on this server". Too short also logs one warning at start, `webhooks are off`. A weak value is **not** detected | Run |
 | `TRUSTED_PROXY_HOPS` | If not 1 | How many of your proxies add an address to `X-Forwarded-For` (section 7) | `1` | Missing or empty: 1. Not a whole number from 1 to 10: an error is printed and **every** request answers 500, health checks too. A wrong number in that range is not detected | Run |
 | `LOG_LEVEL` | No | Least severe log line to write | `debug`, `info`, `warn` or `error` | Missing or unknown: `info`, without a message | Run |
 | `EMAIL_PROVIDER` | No | Chooses the email sender. None exists for production yet (section 9) | leave unset | Any value in production: no email is sent, one warning is logged | Run |
-| `NODE_ENV` | Leave unset | Next.js sets `production` for `next build` and `next start` | `production` | Any other value at run time is dangerous: see the next table | Build and run |
+| `NODE_ENV` | Leave unset | Next.js sets `production` for `next build` and `next start` | `production` | Any other value: see the next table | Build and run |
 | `PORT` | No | Port of `next start` (read by Next.js) | `3000` | 3000 | Run |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Only if each server makes its own build | Read by Next.js, which makes a new key in each build. Servers with different keys refuse each other's forms. Not needed when all servers run the same build | base64 of 16, 24 or 32 random bytes | A key is generated in the build | Build |
 
@@ -96,12 +107,14 @@ Only for the two backup scripts, set in the shell for one command ([BACKUP.md](B
 
 | Name | Why not |
 |---|---|
-| `NODE_ENV=development` (or `test`) | `next start` accepts it and only prints a warning. On the code this guide was checked against, a production build started with `NODE_ENV=development` and `ENABLE_TEST_LOGIN=true` **showed the test sign-in**: anybody could sign in as anybody. Launch item 4 closes this (section 14) |
-| `ENABLE_TEST_LOGIN` | Turns on sign-in with only a username. Ignored while `NODE_ENV` is `production`, but do not depend on that alone |
-| `GITHUB_API_MODE` | `mock` invents gate results, so everybody could pass. Ignored while `NODE_ENV` is `production`. Unset means the real GitHub |
-| `AUTH_TRUST_HOST` | Has no effect when `AUTH_URL` is set. Without `AUTH_URL`, any text in it, even `false`, makes Auth.js trust the request, and the callback address came out as `localhost` in our test. Set `AUTH_URL` instead |
+| `NODE_ENV=development` (or `test`) | `next start` accepts it and only prints a warning. It does **not** turn on the test sign-in: that is not in a normal build. But log lines are then no longer JSON, the texts of join-request emails are written to the log, and the seed loses one of its two safeguards |
+| `ENABLE_TEST_LOGIN` | Turns on sign-in with only a username, in development and e2e builds. It does nothing in a build made with `pnpm build` (section 6). Leave it out all the same, so that nobody depends on it |
+| `GITHUB_API_MODE` | `mock` invents gate results. It does nothing in a build made with `pnpm build`, which always asks the real GitHub |
+| `E2E_BUILD`, `E2E_TARGET` | For the browser tests. `E2E_BUILD=true` makes `next build` and `next start` use the e2e build (section 6). `pnpm build` and `pnpm start` clear it; the `next` commands run directly do not |
+| `APP_BUILD_KIND` | Not a setting. The build writes the kind of build into the compiled code under this name. A value set at run time does nothing |
+| `AUTH_TRUST_HOST` | Has no effect when `AUTH_URL` is set. The app does not start without `AUTH_URL`, so it is of no use |
 | `AUTH_SECRET_1`, `AUTH_SECRET_2`, `AUTH_SECRET_3` | Auth.js reads them only when `AUTH_SECRET` is unset, and the app's own code needs `AUTH_SECRET`. They do not give a gradual change of secret |
-| `NEXTAUTH_URL`, `NEXTAUTH_SECRET` | Old names. With only these set, sign-in failed in our test |
+| `NEXTAUTH_URL`, `NEXTAUTH_SECRET` | Old names. The app does not start with only these set |
 | `AUTH_GITHUB_ISSUER`, `AUTH_REDIRECT_PROXY_URL` | Auth.js options that this app does not use. Not verified |
 
 ### Test and CI only
@@ -149,8 +162,7 @@ use the test sign-in and a fake GitHub. So this is a go-live step of its own. On
    profile data and email addresses.
 2. Accept. You should come back to `https://<your-domain>`. A new user lands on `/onboarding`.
 3. In the browser's developer tools, look at the cookies. `__Secure-authjs.session-token` must be
-   there, marked **Secure** and **HttpOnly**. A name without `__Secure-` means that `AUTH_URL` does
-   not start with `https://`.
+   there, marked **Secure** and **HttpOnly**.
 4. Open `/settings/profile`. The GitHub panel must show your real numbers. The check runs just after
    sign-in, so reload after some seconds. If it says GitHub could not be reached, look for log
    lines with `"scope":"gate"`.
@@ -188,8 +200,7 @@ Put the output into `GITHUB_WEBHOOK_SECRET` and restart the app.
   computer without you noticing. A guessable value would give them the secrets of all teams.
 - **Replace a value that was ever shared**, also one given to a team owner under the older design.
   See "Change the secret" below.
-- `AUTH_URL` must be the public `https://` address: the payload URL shown to owners is built from it.
-  When it is missing or not a web address, owners see `<this site's address>` in its place.
+- `AUTH_URL` must be the public address of the site: the payload URL shown to owners is built from it.
 
 ### Add the webhook in a repository
 
@@ -333,8 +344,8 @@ unset DATABASE_URL
 - The first `migrate status` lists what is missing and exits with code 1. That is normal.
 - The last one must say `Database schema is up to date!` and exit with 0.
 
-Do not use `pnpm install --prod`: it fails, because `prisma` is a development dependency that the
-install itself runs.
+Do not use `pnpm install --prod` here: it fails, because the install runs `prisma`, which is a development
+dependency (section 6).
 
 **Never run these against production:**
 
@@ -406,9 +417,47 @@ pnpm start          # port 3000 on all addresses; change with: pnpm start -H 127
   value is not stored in the build. If it is not reachable, the build prints some `could not load`
   error lines and still succeeds, so a placeholder like
   `postgresql://build:build@127.0.0.1:1/build` is enough.
-- Expect a list of routes at the end and exit code 0. `pnpm start` prints `Ready`.
+- Expect a list of routes at the end and exit code 0. `pnpm start` prints `Ready`, also when the start-up
+  check then refuses (section 2). Only `/health` shows that the app works.
 - Build once and run the same result on every server.
 - Migrate between building and starting.
+
+**Which build.** The kind of build is fixed while building and compiled in as `APP_BUILD_KIND` (D-032). No
+variable can change it afterwards.
+
+| Command | Folder | Deploy it? |
+|---|---|---|
+| `pnpm build` | `.next` | **Yes, only this one.** It has no test sign-in and no fake GitHub, whatever `NODE_ENV`, `ENABLE_TEST_LOGIN` and `GITHUB_API_MODE` say |
+| `pnpm build:e2e` | `.next-e2e` | **Never.** It is for browser tests and has a test sign-in: anybody can sign in as anybody. Every page of it says "Test build with a test sign-in. Do not deploy." |
+
+As a second line of defence, the e2e build refuses to build or start unless the database is a local test
+database and `AUTH_URL` is local. Do not copy `.next-e2e` to a server.
+
+**Before you deploy: `pnpm check:prod-guards`.** It makes a normal build with every test variable switched on,
+starts it, and tries to use the test sign-in and the fake GitHub. CI runs it for every push, so a green CI run
+is enough. To run it by hand, use a development machine with `TEST_DATABASE_URL` set, **not the server**: it
+creates a test database and replaces the `.next` folder.
+
+| Line | Meaning |
+|---|---|
+| `PASS` | This check went as it must |
+| `FAIL` | A test feature is reachable, or a safeguard did not work. **Do not deploy.** The command ends with exit code 1 |
+| `SKIP` | This check could not run. Without `.next-e2e` nothing shows that the probes themselves work: run `pnpm build:e2e` first. The other reason is a machine without a network address |
+
+Afterwards run `pnpm build` again for the build you deploy.
+
+**Packages on the server.** Building needs the development dependencies, so install with
+`pnpm install --frozen-lockfile`; it installs them even when `NODE_ENV` is `production`.
+`pnpm install --prod` fails with `prisma: command not found`. To keep build tools off the server, build
+elsewhere and copy the checkout with its `.next` folder. Then, on the server:
+
+```bash
+pnpm install --prod --frozen-lockfile --ignore-scripts
+pnpm start
+```
+
+This worked on the Mac where the build was made. Building on one operating system and running on another is
+not verified. Migrations need the full install.
 
 **Stopping.** Send `SIGTERM` and wait. The process refuses new requests at once and ends when open
 ones are finished. With a team page open that took until the stream ended, 50 seconds after it
@@ -510,8 +559,12 @@ curl -i https://<your-domain>/health
 ```
 
 Do not use `/health` to decide about restarts: when the database is down, the host would restart every
-healthy server. Neither address notices broken sign-in settings. Both are public and have no rate
-limit.
+healthy server. Both are public and have no rate limit.
+
+**After a refused start (section 2) both answer 500** with the text `Internal Server Error`, not JSON. So a
+release with missing settings gets no traffic if your host waits for `/health` to answer 200. The restart
+check fails as well, and the host may restart the app again and again. Restarting does not help: read the
+log and correct the variables. Neither address notices a wrong GitHub client ID or secret.
 
 ### Logs
 
@@ -534,7 +587,8 @@ long you keep them. Your log system must also accept lines that are not JSON.
 | 503 from `/health`, or `"scope":"health"` | The database does not answer |
 | `"scope":"rate-limit"`, `refusing calls` | A limit was reached. If the rule is `sign-in-start` on a quiet day, check `TRUSTED_PROXY_HOPS` first. At most one line per rule per minute; `skipped` counts the rest |
 | `"scope":"rate-limit"`, `check failed` | The limiter could not use the database. Sign-in and the webhook then stay open without a limit; posting, joining and showing a webhook secret are refused |
-| `"scope":"auth"`, level `error` | Sign-in fails. `MissingSecret` or `UntrustedHost` means a missing variable |
+| `Failed to prepare server` (plain text, from Next.js) | The start was refused; the line names the variables |
+| `"scope":"auth"`, level `error` | Sign-in fails. Check the OAuth app and its callback URL first |
 | `"scope":"server"`, `uncaught request error` | A fault in the app |
 | `"scope":"webhook"`, many `delivery refused` | A wrong secret, owners who have not copied a new one, or somebody trying |
 
@@ -571,7 +625,7 @@ by one.
 
 - **Never expose `next dev` (`pnpm dev`) to the internet.** With the test sign-in on, anybody can sign
   in as any user.
-- **Never deploy an e2e build** (section 14).
+- **Never deploy an e2e build** (`.next-e2e`, section 6).
 - Keep secrets only in the host's secret store. Every environment has its own values.
 - Change any secret that was ever pasted into a chat, shown on a shared screen or committed.
   Deleting it is not enough.
@@ -586,7 +640,8 @@ In this order. Do not go on when a result differs.
 
 **Prepare**
 
-- [ ] CI is green for the commit you deploy: `gh run list --branch main --limit 1` shows `success`.
+- [ ] CI is green for the commit you deploy: `gh run list --branch main --limit 1` shows `success`. That includes
+      `pnpm check:prod-guards`; if you ran it by hand, no line says `FAIL` (section 6).
 - [ ] The development OAuth app's client secret was regenerated (section 3): GitHub lists only the new one.
 - [ ] The production OAuth app exists, with the callback URL `https://<your-domain>/api/auth/callback/github`.
 - [ ] The database and its two users exist (section 5).
@@ -609,7 +664,7 @@ In this order. Do not go on when a result differs.
 **Start**
 
 - [ ] `pnpm build` ends with exit code 0.
-- [ ] `pnpm start` prints `Ready` and no `Failed to prepare server`.
+- [ ] The log after `pnpm start` has no `Failed to prepare server`. `Ready` alone proves nothing.
 - [ ] `curl -i https://<your-domain>/health` answers 200 with `"database":"ok"`.
 - [ ] `curl -i https://<your-domain>/health/live` answers 200.
 - [ ] `curl -sI http://<your-domain>/` redirects to `https://`.
@@ -620,6 +675,7 @@ In this order. Do not go on when a result differs.
 - [ ] `curl -s https://<your-domain>/api/auth/providers` lists **only** `github`, with the `callbackUrl`
       `https://<your-domain>/api/auth/callback/github`.
 - [ ] `/signin` shows "Continue with GitHub" and no "Test sign-in".
+- [ ] No page shows the banner "Test build with a test sign-in. Do not deploy."
 - [ ] `curl -s -o /dev/null -w "%{http_code}\n" https://<your-domain>/dev/gate-preview` prints 404.
 - [ ] **Sign in with a real GitHub account**, following the five steps in section 3: Secure session cookie, real
       gate numbers, profile shown. This has never been done before.
@@ -682,7 +738,10 @@ new database and switch `DATABASE_URL` ([BACKUP.md](BACKUP.md), "Restore").
 
 **Known limits:**
 
-- Wrong sign-in settings are not detected at start and not shown by `/health`.
+- The start-up check sees missing and malformed settings only. A wrong GitHub client ID or secret, or a wrong
+  address in `AUTH_URL`, shows only when somebody signs in.
+- In our tests a process with an open team page stopped after about 50 seconds. One earlier run took 87 seconds
+  and the reason was not found. If your host allows it, let it wait 90 seconds.
 - The webhook secret of one team cannot be changed alone, and an owner can invent activity on their own
   team's page (section 4).
 - Sessions cannot be ended one by one.
@@ -690,25 +749,3 @@ new database and switch `DATABASE_URL` ([BACKUP.md](BACKUP.md), "Restore").
 - Emails and gate checks that run when a process is killed are lost.
 - When a GitHub profile shows no email, the app stores the account's primary address without checking
   that GitHub verified it (D-033).
-
-## 14. Build kinds (launch item 4, not merged yet)
-
-**This whole section describes the branch of launch item 4 (D-032) and is not true for `main` until it is
-merged.** Check it again then.
-
-- `pnpm build` always makes a **production** build, and `pnpm start` serves it. The kind is written into the
-  compiled code as `APP_BUILD_KIND`. Next.js configuration sets it during the build. Do not set it
-  yourself; setting it at run time changes nothing.
-- A production build has no test sign-in and no fake GitHub, whatever `NODE_ENV`, `ENABLE_TEST_LOGIN` or
-  `GITHUB_API_MODE` say. This closes the `NODE_ENV=development` problem described in section 2.
-- `pnpm build:e2e` makes a different build for browser tests, **with** the test sign-in, in the folder
-  `.next-e2e`. **Never deploy it.** Every page of it shows "Test build with a test sign-in. Do not
-  deploy." It refuses to build or start unless the database is a local test database and `AUTH_URL` is
-  local.
-- `E2E_BUILD` and `E2E_TARGET` are for tests only. Never set them on a server. `pnpm build` and `pnpm start`
-  clear `E2E_BUILD`, but `next build` and `next start` run directly do not, so use the pnpm commands.
-- `pnpm check:prod-guards` makes a production build with all test variables on and checks that the test
-  sign-in stays off. Run it on a development machine or in CI, **not on the server**: it needs the test
-  database and replaces the `.next` folder. Success is `PASS` on every line and exit code 0.
-- To add to the checklist after the merge: `pnpm check:prod-guards` passes for the commit you deploy, and no page
-  shows the test build banner.

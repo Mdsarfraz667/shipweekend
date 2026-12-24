@@ -121,8 +121,8 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `TEST_DATABASE_URL` | Base database for Vitest. Inside a git worktree `.worktrees/<name>` the tests use `<db>_<name>`; Playwright uses `<db>_e2e[_<name>]`. Tests wipe these databases. | Yes for tests | `postgresql://postgres:postgres@localhost:5432/shipweekend_test` |
 | `AUTH_SECRET` | Signs and encrypts the Auth.js session cookie (JWT). | Yes | output of `openssl rand -base64 32` |
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
-| `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-id` |
-| `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
+| `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in, and always for `pnpm start` | `your-github-oauth-client-id` |
+| `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in, and always for `pnpm start` | `your-github-oauth-client-secret` |
 | `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Needs a development database name; ignored in a production build. | No (default off) | `true` |
 | `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` in a production build. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Key from which the webhook secret of each team is derived (repo activity, D-034). Give it to nobody; it does not work as a webhook secret itself. Must be random; at least 16 characters; unset or shorter → the webhook route answers 503 and the owner sees "Webhook secret is not configured on this server". Changing it changes the secret of every team. Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
@@ -137,6 +137,10 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
 | `CI` | Set by GitHub Actions; Playwright then retries once and forbids `test.only`. | Set automatically | — |
+
+A normal production build (`pnpm build`, then `pnpm start`) refuses to start when `DATABASE_URL`,
+`AUTH_SECRET` (at least 32 characters), `AUTH_URL`, `AUTH_GITHUB_ID` or `AUTH_GITHUB_SECRET` is missing or
+malformed: the log names them and every request answers 500 (D-035). `pnpm dev` does not check.
 
 ## Signing in locally
 
