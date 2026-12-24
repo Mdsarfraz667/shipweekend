@@ -123,15 +123,17 @@ The flags are read in `src/config/env.ts`; Prisma reads `DATABASE_URL` through
 | `AUTH_URL` | Public URL of the app, used by Auth.js for callbacks. | Yes | `http://localhost:3000` |
 | `AUTH_GITHUB_ID` | Client ID of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-id` |
 | `AUTH_GITHUB_SECRET` | Client secret of your GitHub OAuth App. | For GitHub sign-in | `your-github-oauth-client-secret` |
-| `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Ignored when `NODE_ENV=production`. | No (default off) | `true` |
-| `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` when `NODE_ENV=production`. | No (default live) | `mock` |
+| `ENABLE_TEST_LOGIN` | `"true"` shows the username-only test sign-in. Needs a development database name; ignored in a production build. | No (default off) | `true` |
+| `GITHUB_API_MODE` | `mock` uses deterministic fake GitHub numbers for the gate; anything else (or unset) calls the real GitHub GraphQL API. Always `live` in a production build. | No (default live) | `mock` |
 | `GITHUB_WEBHOOK_SECRET` | Key from which the webhook secret of each team is derived (repo activity, D-034). Give it to nobody; it does not work as a webhook secret itself. Must be random; at least 16 characters; unset or shorter → the webhook route answers 503 and the owner sees "Webhook secret is not configured on this server". Changing it changes the secret of every team. Never shown in the UI or logged. | No (feature off without it) | output of `openssl rand -hex 32` |
 | `EMAIL_PROVIDER` | Who sends the join-request emails. Unset or `console` prints them in the server log in development. No real provider is built in: in production emails are skipped with one warning. See [Email](#email). | No | `console` |
 | `AUTH_TRUST_HOST` | `"true"` makes Auth.js trust the request's Host header instead of `AUTH_URL` (behind a proxy; Playwright sets it for its own server). | No | `true` |
 | `TRUSTED_PROXY_HOPS` | How many proxies in front of the app add an address to `X-Forwarded-For` (whole number, 1–10). Used only to find the client address for rate limits. | No (default 1) | `1` |
 | `LOG_LEVEL` | Least severe server log lines to write: `debug`, `info`, `warn`, `error`. | No (default `info`) | `warn` |
 | `BACKUP_DATABASE_URL`, `RESTORE_DATABASE_URL` | Source and target of `scripts/backup.sh` and `scripts/restore.sh`. Set in the shell for one command, not in `.env`. | Only for those scripts | — |
-| `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Turns off the test sign-in and mock GitHub in production. | Set automatically | — |
+| `NODE_ENV` | Set by Next.js (`development` for `next dev`, `production` for `next build`/`next start`). Do not set it yourself. The test sign-in does not depend on it in a production build (D-032). | Set automatically | — |
+| `E2E_BUILD` | `true` makes `next build` / `next start` use the e2e build. Set by `pnpm build:e2e` and Playwright, cleared by `pnpm build` and `pnpm start`. Do not put it in `.env`. | Set automatically | — |
+| `E2E_TARGET` | `prod` makes Playwright test the e2e production build instead of `next dev`. | Set by `pnpm test:e2e:prod` | `prod` |
 | `E2E_DATABASE_URL` | Set by `playwright.config.ts` for the e2e global setup. Do not put it in `.env`. | Set automatically | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | `0` in the `test:e2e` script, so Chromium lives in `node_modules`. | Set automatically | `0` |
 | `CI` | Set by GitHub Actions; Playwright then retries once and forbids `test.only`. | Set automatically | — |
@@ -147,12 +149,24 @@ existing user with that username, and writes fixture gate numbers for the result
 chose. The seeded users (`seed-ana`, `seed-hugo`, …) work here: pick the gate option that
 matches the user.
 
-The test sign-in is **disabled whenever `NODE_ENV=production`**, whatever
-`ENABLE_TEST_LOGIN` says: the Auth.js Credentials provider is not registered, its
-`authorize` re-checks the flag, the form is not rendered, and `/dev/gate-preview` returns
-404 (`isTestLoginEnabled()` in `src/config/env.ts`, decision D-006). Because of that,
-Playwright runs against `next dev`, and the production build is checked separately with
-`pnpm build`.
+The test sign-in **does not work in a production build** (`pnpm build`), whatever the
+environment variables say, `NODE_ENV` included: the Auth.js Credentials provider is not
+registered, its `authorize` checks again, the form is not rendered, and `/dev/gate-preview`
+shows the not-found page. The kind of build is compiled in, not read while the app runs
+(`src/config/e2e-build.ts`, decisions D-006 and D-032). `pnpm check:prod-guards` proves it.
+
+It also needs a development database: the name in `DATABASE_URL` must contain `dev`,
+`development`, `local` or `test` as a word. Otherwise the test sign-in and mock GitHub are
+off, and one line in the server log says why.
+
+**Never expose `next dev` to the internet.** With `ENABLE_TEST_LOGIN="true"`, anyone who can
+reach it can sign in as any user, without a password.
+
+To test the production build in a browser there is a separate one, `pnpm build:e2e`, which
+has the test sign-in. It is written to `.next-e2e`, shows a banner on every page, and
+refuses to build or start unless the database is a test database on this machine and
+`AUTH_URL` is local. Serve it with `pnpm start:e2e`, which listens on `localhost` only: the
+`AUTH_URL` check does not stop other machines from connecting. **Never deploy it.**
 
 ### With real GitHub
 
@@ -210,6 +224,8 @@ try. Do not create real accounts whose username starts with `seed-`.
 | `pnpm test tests/integration/seed.test.ts` | One file. `pnpm test -t "<name>"` runs tests by name. |
 | `pnpm exec playwright install chromium` | One-time browser download (into `node_modules`, because of `PLAYWRIGHT_BROWSERS_PATH=0`). |
 | `pnpm test:e2e` | Playwright, projects `desktop` and `phone`. Starts its own `next dev` on a separate port and database with test sign-in and mock GitHub. |
+| `pnpm test:e2e:prod` | Builds the e2e production build, then runs the same Playwright suite against it (`next start`). |
+| `pnpm check:prod-guards` | Builds normally with every test variable switched on, starts it and checks that the test sign-in and mock GitHub stay off (D-032). |
 | `pnpm test:e2e tests/e2e/auth.spec.ts --project=desktop` | One spec, one project. |
 | `pnpm test:e2e tests/e2e/full-flow.spec.ts` | The whole product end to end on desktop and phone: sign in, post an idea, join requests (including a gate-failing user refused by the server), accept, set the goal, start, tasks and updates, submit the demo, see it in the gallery and on a profile, then confirm participation after the weekend and read the reliability score. |
 | `pnpm test:e2e tests/e2e/a11y-routes.spec.ts` | Accessibility of every route in its main states (signed out, owner, member, requester, non-member, gate-failing, new user, validation errors, not-found): axe with no violations of any impact, no horizontal scroll, one h1, heading order, landmarks and title, at 1280/768 px (desktop) and 390/375/320 px (phone); plus a keyboard-only test of sign-in, posting an idea and sending a join request. |
@@ -266,6 +282,7 @@ prisma/
   migrations/            the v1-core schema (D-004) + one per later feature that needed it
   seed.ts, seed/         development seed (guard, data, run)
 scripts/race-loop.sh     runs the race test 20 times
+scripts/check-prod-guards.ts  proves a normal build has no test sign-in (D-032)
 scripts/backup.sh, restore.sh   database dump and restore (docs/BACKUP.md)
 src/
   app/                   routes: /, /signin, /onboarding, /settings/profile, /notifications, /unsubscribe, /u/[username],
@@ -302,7 +319,7 @@ docs/                    PLAN, DECISIONS, TESTING, DESIGN, notes per feature,
 | GitHub gate cache | Store numbers + result on `User`; reuse PASSED/FAILED for 24 h; GitHub errors become `ERROR`, which blocks but never fails | Checking on every request; keeping the old PASSED on error; turning errors into FAILED | Numbers change slowly and each check costs the user's rate limit. Rendering never waits for GitHub. An outage says nothing about experience, so it must not fail anyone, but it also must not let an expired token pass forever. |
 | Reliability score | `round(100 × (1 + Σ w·tookPart) / (2 + Σ w))`, a team counts only with ≥ 2 distinct teammates answering, a repeat teammate weighs 1/k | Plain average of yes votes; owner-only rating; self-report | Two friends cannot produce a score alone, one friend cannot outvote an honest "no", repeating the same friend adds little, and one perfect weekend gives 75–80, not 100. Cost: 2-person teams never count. (D-010) |
 | Demo screenshots | Plain `<img>` loaded by the visitor's browser, lazy, fixed 16:9 frame, `referrerPolicy="no-referrer"`, placeholder on error | `next/image` with a wildcard host; downloading and storing images | Screenshot hosts are arbitrary. `next/image` would make our server fetch any URL a user types (open proxy, SSRF risk). |
-| Test sign-in | Username-only Credentials provider, only when `ENABLE_TEST_LOGIN=true` **and** `NODE_ENV !== "production"` | A flag that also works in production builds | A production build cannot have it, even if the flag is set by mistake. Cost: Playwright runs against `next dev`, not the production build. (D-006) |
+| Test sign-in | Username-only Credentials provider, only when `ENABLE_TEST_LOGIN=true` **and** the code was compiled as a development or e2e build | A flag that also works in production builds | A production build cannot have it, even if the flag is set by mistake. Cost: Playwright needs its own production build, `pnpm build:e2e`. (D-006, D-032) |
 | Tests and the database | Integration tests against a real PostgreSQL per checkout, emptied before each test; no database mocks | Mocking Prisma; SQLite | The rules that matter (row locks, unique/CHECK constraints, cascades, SQLSTATE translation) only exist in PostgreSQL. A mock would pass a broken race fix. Cost: tests need a local PostgreSQL and run file by file. |
 | ORM | Prisma 7.10 with `@prisma/adapter-pg` | Prisma 6 (older major); Prisma 8 RC | Newest stable release. The adapter uses a normal `pg.Pool`, and SQLSTATE codes are available on errors for the conflict translation. Cost: the client is ESM-only and generated into `src/generated`, so Playwright uses plain `pg` for test data. (D-003) |
 | Local infrastructure | A normal local PostgreSQL 16 server | Docker Compose | Docker was not installed on the build machine. Fewer moving parts; CI uses GitHub's `postgres:16` service instead. Cost: each developer installs PostgreSQL themselves. |

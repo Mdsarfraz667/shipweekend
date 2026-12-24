@@ -1,5 +1,6 @@
 "use client";
 
+import { E2eBuildBanner } from "@/components/layout/e2e-build-banner";
 import "./globals.css";
 
 /**
@@ -12,6 +13,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   return (
     <html lang="en">
       <body>
+        <E2eBuildBanner />
         <title>Something went wrong · ShipWeekend</title>
         <main id="main" className="mx-auto w-full max-w-2xl px-4 py-12">
           <div role="alert" className="rounded-lg border border-danger bg-danger-soft px-6 py-8">

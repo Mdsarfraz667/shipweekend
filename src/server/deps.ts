@@ -38,7 +38,8 @@ export type Deps = {
 export function getDeps(): Deps {
   const now = () => new Date();
   const github =
-    githubApiMode() === "mock"
+    // The literal comparison removes the mock client from a normal build (D-032).
+    process.env.APP_BUILD_KIND !== "production" && githubApiMode() === "mock"
       ? createMockGithubClient({ now })
       : createLiveGithubClient({ loadToken: loadGithubToken });
   return { now, github, email: createEmailSender(), defer: runAfterResponse };

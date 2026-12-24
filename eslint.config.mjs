@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   { files: ["src/**/*.{ts,tsx}"], ignores: ["src/lib/logger.ts"], rules: { "no-console": "error" } },
   globalIgnores([
     ".next/**",
+    ".next-e2e/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

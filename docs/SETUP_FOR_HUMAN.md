@@ -93,13 +93,17 @@ session survives a page reload.
 
 **Why.** Two development conveniences must be off in production: the username-only test
 sign-in (anyone could sign in as anyone) and the mock GitHub client (everyone would pass
-the gate). The code already forces both off when `NODE_ENV=production`, but the
-environment should not rely on that alone.
+the gate). A build made with `pnpm build` has both off whatever the environment says
+(D-032), but do not set them anyway.
+
+**Never expose `next dev` to the internet.** With `ENABLE_TEST_LOGIN="true"`, anyone who can
+reach it can sign in as any user, without a password.
 
 **Steps.** In the hosting provider's environment settings:
 - `NODE_ENV=production` (`next build` and `next start` set it by default; do not override
   it with `development`).
-- `ENABLE_TEST_LOGIN`: **not set at all**.
+- Build with `pnpm build` and start with `pnpm start`. Never deploy `pnpm build:e2e`.
+- `ENABLE_TEST_LOGIN` and `E2E_BUILD`: **not set at all**.
 - `GITHUB_API_MODE`: not set, or `live`. Never `mock`.
 - `DATABASE_URL`: the production PostgreSQL 16 database. Run `pnpm db:deploy` against it
   once per release. Never run `pnpm db:seed` there (it refuses unless the database name

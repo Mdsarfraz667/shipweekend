@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { RouteFocus } from "@/components/layout/route-focus";
+import { E2eBuildBanner } from "@/components/layout/e2e-build-banner";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import "./globals.css";
@@ -21,6 +22,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           Skip to content
         </a>
+        <E2eBuildBanner />
         <SiteHeader />
         <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 outline-none sm:px-6 sm:py-12">
           {children}

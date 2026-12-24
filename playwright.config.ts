@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { defineConfig, devices } from "@playwright/test";
+import { isProdTarget } from "./tests/e2e/target";
 import { E2E_WEBHOOK_SECRET } from "./tests/e2e/webhook-secret";
 import { e2eDatabaseUrl, e2ePort, requireTestDatabaseUrl } from "./tests/setup/isolation";
 
@@ -12,6 +13,14 @@ const databaseUrl = e2eDatabaseUrl(requireTestDatabaseUrl(), process.cwd());
 
 // Read by tests/e2e/global-setup.ts (runs in this process).
 process.env.E2E_DATABASE_URL = databaseUrl;
+
+/**
+ * E2E_TARGET=prod serves the e2e production build (`pnpm build:e2e`, output in .next-e2e)
+ * with `next start`; anything else keeps the default, `next dev`. A normal production
+ * build has no test sign-in and cannot be used here (D-006, D-032). Both listen on
+ * localhost only: other machines must not reach the test sign-in.
+ */
+const serverCommand = isProdTarget ? "start:e2e" : "exec next dev -H localhost";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -48,14 +57,14 @@ export default defineConfig({
     },
   ],
   webServer: {
-    // Dev server on purpose: test sign-in is disabled in production builds (D-006).
-    command: `pnpm exec next dev -p ${port}`,
+    command: `pnpm ${serverCommand} -p ${port}`,
     url: baseURL,
     timeout: 180_000,
     reuseExistingServer: false,
     stdout: "ignore",
     stderr: "pipe",
     env: {
+      E2E_BUILD: isProdTarget ? "true" : "",
       DATABASE_URL: databaseUrl,
       ENABLE_TEST_LOGIN: "true",
       GITHUB_API_MODE: "mock",

@@ -9,6 +9,9 @@
 | `pnpm test -t "duplicate JoinRequest"` | tests whose name matches |
 | `pnpm test:e2e` | Playwright, projects `desktop` and `phone` (starts `next dev`) |
 | `pnpm test:e2e tests/e2e/auth.spec.ts --project=desktop` | one spec, one project |
+| `pnpm test:e2e:prod` | builds the e2e production build, then the same Playwright suite on `next start` |
+| `E2E_TARGET=prod pnpm test:e2e tests/e2e/auth.spec.ts` | one spec on the e2e build you already built (`pnpm build:e2e`) |
+| `pnpm check:prod-guards` | proof that a normal build has no test sign-in and no mock GitHub |
 | `pnpm verify` | lint → typecheck → test → build |
 
 ## Databases and ports (D-007)
@@ -24,6 +27,20 @@ Global setups create the database if missing and run `prisma migrate deploy`. Vi
 runs test files one at a time (`fileParallelism: false`); call `resetDb()` in
 `beforeEach` of every database test. Playwright empties its database once at start;
 use `uniqueUsername()` so tests never collide.
+
+## Dev server and production build (D-032)
+
+`pnpm test:e2e` uses `next dev`. `E2E_TARGET=prod` makes `playwright.config.ts` serve
+`.next-e2e` with `next start` instead, on the same port and database, with the same setup.
+Run `pnpm build:e2e` again after changing app code: `next start` does not rebuild.
+
+- The e2e build is a real production build with the test sign-in compiled in. It is refused
+  unless the database is a test database on this machine and `AUTH_URL` is local. Never
+  deploy it. `pnpm start:e2e` serves it by hand, on `localhost` only.
+- `pnpm check:prod-guards` uses the Playwright port and database of the checkout, so do not
+  run it during a Playwright run. Run `pnpm build:e2e` first to include its control step.
+- A test may check `isProdTarget` (`tests/e2e/target.ts`) only where the two servers differ
+  on purpose, with a comment. If a test fails only on the production build, fix the app.
 
 ## Writing tests
 

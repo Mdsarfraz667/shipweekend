@@ -1,51 +1,13 @@
-"use client";
-
-import { useActionState, useRef } from "react";
-import { Field, Input, SubmitButton, useFocusFirstInvalid } from "@/components/ui";
-import { testSignIn, type TestSignInState } from "@/server/auth/actions";
-import { HAS_CALLBACK_FIELD } from "./sign-in-target";
-
-const GATE_OPTIONS = [
-  { value: "PASSED", label: "Passes the GitHub gate" },
-  { value: "FAILED", label: "Fails the gate" },
-  { value: "UNCHECKED", label: "Unchecked" },
-] as const;
-
-/** Development / Playwright only. Rendered only when isTestLoginEnabled() is true. */
-export function TestSignInForm({ callbackUrl, hasCallbackUrl }: { callbackUrl: string; hasCallbackUrl: string }) {
-  const [state, action] = useActionState<TestSignInState, FormData>(testSignIn, {});
-  const formRef = useRef<HTMLFormElement>(null);
-  useFocusFirstInvalid(formRef, state);
-
-  return (
-    <form ref={formRef} action={action} className="space-y-4" aria-labelledby="test-signin-title" noValidate>
-      <h2 id="test-signin-title" className="text-lg">
-        Test sign-in
-      </h2>
-      <p className="text-sm text-ink-muted">Local development only. Pick any GitHub-style username.</p>
-      <input type="hidden" name="callbackUrl" value={callbackUrl} />
-      <input type="hidden" name={HAS_CALLBACK_FIELD} value={hasCallbackUrl} />
-      <Field id="test-username" label="Username" error={state.fieldErrors?.username} required>
-        {(p) => <Input name="username" autoComplete="off" required minLength={2} maxLength={39} {...p} />}
-      </Field>
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-semibold">GitHub gate</legend>
-        {GATE_OPTIONS.map((option, i) => (
-          <label key={option.value} className="flex min-h-11 items-center gap-2">
-            <input type="radio" name="gate" value={option.value} defaultChecked={i === 0} className="h-4 w-4 accent-accent" />
-            {option.label}
-          </label>
-        ))}
-        {state.fieldErrors?.gate ? <p className="text-sm text-danger">{state.fieldErrors.gate[0]}</p> : null}
-      </fieldset>
-      {state.message ? (
-        <p role="alert" className="text-sm font-medium text-danger">
-          {state.message}
-        </p>
-      ) : null}
-      <SubmitButton variant="secondary" pendingLabel="Signing in…">
-        Sign in for testing
-      </SubmitButton>
-    </form>
-  );
+/**
+ * Development / Playwright only. Rendered only when isTestLoginEnabled() is true.
+ *
+ * `process.env.APP_BUILD_KIND` is replaced by a literal at build time, so in a normal
+ * production build the import below is dead code and the form is not in the output (D-032).
+ */
+export async function TestSignInForm(props: { callbackUrl: string; hasCallbackUrl: string }) {
+  if (process.env.APP_BUILD_KIND !== "production") {
+    const { TestSignInFields } = await import("./test-sign-in-fields");
+    return <TestSignInFields {...props} />;
+  }
+  return null;
 }

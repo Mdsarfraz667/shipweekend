@@ -11,7 +11,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:16
@@ -68,6 +68,12 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: End-to-end tests
         run: pnpm test:e2e
+      # The same specs on a production build with the test sign-in compiled in (D-032).
+      - name: End-to-end tests on the production build
+        run: pnpm test:e2e:prod
+      # After build:e2e, so the check can also run its probes where they must succeed.
+      - name: Check that a normal build has no test sign-in
+        run: pnpm check:prod-guards
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

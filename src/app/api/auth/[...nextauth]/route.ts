@@ -31,11 +31,13 @@ type Limited = { rule: RateLimitRule; cookies: readonly string[] };
 
 /** Starting a sign-in and coming back from the provider. Session, CSRF and sign-out are not limited. */
 function ruleFor(method: string, [action, provider]: string[]): Limited | null {
-  if (action === "callback") {
-    return provider === TEST_LOGIN_PROVIDER_ID && isTestLoginEnabled()
-      ? { rule: RATE_LIMITS.testSignIn, cookies: CSRF_COOKIES }
-      : { rule: RATE_LIMITS.signInCallback, cookies: PKCE_COOKIES };
+  // An `if` of its own around the build kind: the compiler then drops the import too (D-032).
+  if (process.env.APP_BUILD_KIND !== "production") {
+    if (action === "callback" && provider === TEST_LOGIN_PROVIDER_ID && isTestLoginEnabled()) {
+      return { rule: RATE_LIMITS.testSignIn, cookies: CSRF_COOKIES };
+    }
   }
+  if (action === "callback") return { rule: RATE_LIMITS.signInCallback, cookies: PKCE_COOKIES };
   return action === "signin" && method === "POST" ? { rule: RATE_LIMITS.signInStart, cookies: CSRF_COOKIES } : null;
 }
 
