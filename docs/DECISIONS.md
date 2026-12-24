@@ -1041,3 +1041,38 @@ Known limits:
 - **An owner can still forge activity on their own team's page**, because they know their own secret.
   Any webhook secret that the owner sets up has this limit. Repo activity is information, not proof.
 - No real GitHub delivery has been received yet.
+
+## D-035 Production start-up refuses missing sign-in settings
+
+**What was wrong.** Without `AUTH_SECRET`, `AUTH_URL` or the GitHub credentials the app started, public
+pages worked and `/health` said "ok", but nobody could sign in. Nothing told the deployer.
+
+**What is checked** (`src/config/production-env.ts`, called by `register()` in `src/instrumentation.ts`):
+
+| Variable | Rule |
+|---|---|
+| `DATABASE_URL` | parses as a `postgres:` or `postgresql:` URL; a URL without a host (socket) is accepted, as by the driver |
+| `AUTH_SECRET` | at least 32 characters, and not the placeholder of `.env.example` |
+| `AUTH_URL` | parses, has no path, and is `https:`; `http:` only for `localhost`, `127.0.0.1` and `[::1]` |
+| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | not empty |
+
+Auth.js accepts a secret of any length. 32 is our own minimum, below the 44 characters of
+`openssl rand -base64 32`, which the docs tell people to run. The placeholder is long enough, but it is
+public: with it anybody could make a session for any user.
+
+`GITHUB_WEBHOOK_SECRET` stays optional. When it is set but too short, one warning says that webhooks are off.
+
+**Only in the production build kind**, taken from the compiled value (D-032) and not from `NODE_ENV`.
+Development works without GitHub credentials, and the e2e build has its own checks. `next build` does not
+call `register()`, so a build still needs only `DATABASE_URL`.
+
+**What happens on failure.** The same as for a wrong `TRUSTED_PROXY_HOPS` (D-030): `register()` throws one
+error that lists every problem, by variable name and rule and never by value. Next.js prints it, stays up and
+answers 500 to everything, `/health` and `/health/live` included, so a host that waits for a healthy answer
+does not send traffic to it.
+
+Rejected: `process.exit` (a second behaviour next to the existing check, and hosts already see the 500);
+reporting it in `/health` only (the app would still take traffic on hosts that do not look at the body);
+calling GitHub to test the credentials (a start-up that depends on another service).
+
+Known limit: only the form is checked. A wrong client ID, client secret or address shows at the first sign-in.
